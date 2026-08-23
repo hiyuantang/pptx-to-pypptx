@@ -66,14 +66,24 @@ def _unsupported_light_foreground_mask(
     dark = maximum.point(lambda value: 255 if value <= 188 else 0)
     colorful = chroma.point(lambda value: 255 if value >= 44 else 0)
     raw_support = ImageChops.multiply(ImageChops.lighter(dark, colorful), visible)
+    moderate_dark = maximum.point(lambda value: 255 if value <= 228 else 0)
+    moderate_raw_support = ImageChops.multiply(
+        ImageChops.lighter(moderate_dark, colorful),
+        visible,
+    )
     strong_dark = maximum.point(lambda value: 255 if value <= 112 else 0)
     strong_support = ImageChops.multiply(strong_dark, visible)
     support = raw_support.filter(ImageFilter.MaxFilter(support_radius * 2 + 1))
     supported_candidates = ImageChops.multiply(candidates, support)
+    moderate_support = moderate_raw_support.filter(
+        ImageFilter.MaxFilter(support_radius * 2 + 1)
+    )
+    moderate_supported_candidates = ImageChops.multiply(candidates, moderate_support)
 
     width, height = candidates.size
     candidate_pixels = bytearray(candidates.tobytes())
     supported_pixels = bytearray(supported_candidates.tobytes())
+    moderate_supported_pixels = bytearray(moderate_supported_candidates.tobytes())
     unseen = bytearray(1 if value else 0 for value in candidate_pixels)
     unsupported_pixels = bytearray(width * height)
     for start in range(width * height):
@@ -133,6 +143,7 @@ def _unsupported_light_foreground_mask(
                 strong_support_density >= 0.04
                 and supported_fraction >= 0.30
             )
+
             def support_density_in(box: tuple[int, int, int, int]) -> float:
                 box_width = box[2] - box[0]
                 box_height = box[3] - box[1]
@@ -147,15 +158,41 @@ def _unsupported_light_foreground_mask(
                 support_density_in((expanded[0], min_y, min_x, max_y + 1)),
                 support_density_in((max_x + 1, min_y, expanded[2], max_y + 1)),
             )
-            compact_enclosed_fill = (
+            boundary_count = 0
+            supported_boundary_count = 0
+            for index in component:
+                x = index % width
+                y = index // width
+                neighbors = []
+                if x > 0:
+                    neighbors.append(index - 1)
+                if x + 1 < width:
+                    neighbors.append(index + 1)
+                if y > 0:
+                    neighbors.append(index - width)
+                if y + 1 < height:
+                    neighbors.append(index + width)
+                if len(neighbors) < 4 or any(not candidate_pixels[item] for item in neighbors):
+                    boundary_count += 1
+                    supported_boundary_count += bool(moderate_supported_pixels[index])
+            boundary_supported_fraction = (
+                supported_boundary_count / boundary_count if boundary_count else 0.0
+            )
+            rectangular_enclosed_fill = (
                 component_density >= 0.45
                 and min(component_width, component_height) >= max(12, support_radius * 3)
                 and min(side_support) >= 0.20
             )
+            shaped_enclosed_fill = (
+                0.45 <= component_density <= 0.90
+                and min(component_width, component_height) >= max(12, support_radius * 3)
+                and boundary_supported_fraction >= 0.70
+            )
             has_support = (
                 support_density >= 0.18
                 or strong_outline
-                or compact_enclosed_fill
+                or rectangular_enclosed_fill
+                or shaped_enclosed_fill
             )
         if not has_support:
             for index in component:
@@ -236,6 +273,7 @@ def _largest_component(mask: bytearray, width: int, height: int) -> dict:
         "pixels": 0,
         "area_fraction": 0.0,
         "bbox_fraction": 0.0,
+        "bbox_density": 0.0,
         "width_fraction": 0.0,
         "height_fraction": 0.0,
         "bbox": [0, 0, 0, 0],
@@ -272,6 +310,7 @@ def _largest_component(mask: bytearray, width: int, height: int) -> dict:
                 "pixels": pixels,
                 "area_fraction": pixels / total,
                 "bbox_fraction": bbox_width * bbox_height / total,
+                "bbox_density": pixels / (bbox_width * bbox_height),
                 "width_fraction": bbox_width / width,
                 "height_fraction": bbox_height / height,
                 "bbox": [min_x, min_y, max_x + 1, max_y + 1],
@@ -303,6 +342,7 @@ def inspect_canvas_risk(path: Path) -> dict:
     pixels = list(pixel_data)
     total = width * height
     opaque = bytearray(alpha >= 245 for _, _, _, alpha in pixels)
+    opaque_component = _largest_component(opaque, width, height)
 
     black_mask = bytearray(
         is_opaque and max(red, green, blue) <= 28
@@ -341,9 +381,22 @@ def inspect_canvas_risk(path: Path) -> dict:
     flat_components.sort(key=lambda item: item["bbox_fraction"], reverse=True)
     flat_components = flat_components[:5]
 
+    footprint_score = (
+        opaque_component["bbox_fraction"]
+        if opaque_component["area_fraction"] >= 0.25
+        and opaque_component["width_fraction"] >= 0.65
+        and opaque_component["height_fraction"] >= 0.65
+        and opaque_component["bbox_density"] >= 0.90
+        else 0.0
+    )
     canvas_score = max(
-        black["bbox_fraction"] if black["area_fraction"] >= 0.08 else 0.0,
-        white["bbox_fraction"] if white["area_fraction"] >= 0.08 else 0.0,
+        footprint_score,
+        black["bbox_fraction"]
+        if black["area_fraction"] >= 0.08 and black["bbox_density"] >= 0.84
+        else 0.0,
+        white["bbox_fraction"]
+        if white["area_fraction"] >= 0.08 and white["bbox_density"] >= 0.84
+        else 0.0,
         max(
             (
                 component["bbox_fraction"]
@@ -351,6 +404,7 @@ def inspect_canvas_risk(path: Path) -> dict:
                 if component["area_fraction"] >= 0.08
                 and component["width_fraction"] >= 0.65
                 and component["height_fraction"] >= 0.65
+                and component["bbox_density"] >= 0.84
             ),
             default=0.0,
         ),
@@ -377,6 +431,7 @@ def inspect_canvas_risk(path: Path) -> dict:
         "clear_fraction": clear_fraction,
         "canvas_score": canvas_score,
         "largest_flat_area_fraction": largest_flat_area,
+        "largest_opaque_component": opaque_component,
         "largest_black_component": black,
         "largest_white_component": white,
         "dominant_flat_components": flat_components,
