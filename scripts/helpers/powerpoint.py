@@ -23,24 +23,48 @@ on run argv
 end run
 '''
 
-_COPY_SCRIPT = r'''
+_SELECT_AND_COPY_SCRIPT = r'''
 on run argv
   set targetName to item 1 of argv
   set targetSlideNumber to (item 2 of argv) as integer
-  set targetShapeName to item 3 of argv
+  set selectedIndexText to item 3 of argv
+  set oldDelimiters to AppleScript's text item delimiters
+  set AppleScript's text item delimiters to ","
+  set selectedIndexes to {}
+  repeat with indexText in text items of selectedIndexText
+    set end of selectedIndexes to indexText as integer
+  end repeat
+  set AppleScript's text item delimiters to oldDelimiters
+
   tell application "Microsoft PowerPoint"
     set openNames to name of every presentation
-    set targetIndex to 0
-    repeat with presentationIndex from 1 to count of openNames
-      if item presentationIndex of openNames is targetName then
-        set targetIndex to presentationIndex
-        exit repeat
-      end if
+    if openNames does not contain targetName then error "Scratch presentation is not open"
+    activate
+    if name of active presentation is not targetName then error "Scratch presentation is not active"
+    set targetSlide to slide targetSlideNumber of active presentation
+    repeat with shapeIndex from (count of shapes of targetSlide) to 1 by -1
+      if selectedIndexes does not contain shapeIndex then delete shape shapeIndex of targetSlide
     end repeat
-    if targetIndex is 0 then error "Scratch presentation is not open"
-    set targetPresentation to presentation targetIndex
-    set targetShape to shape targetShapeName of slide targetSlideNumber of targetPresentation
-    copy shape targetShape
+    if (count of shapes of targetSlide) is not (count of selectedIndexes) then ¬
+      error "PowerPoint did not retain the requested number of slide objects"
+    set view type of active window to slide view
+    go to slide (view of active window) number targetSlideNumber
+  end tell
+
+  delay 0.25
+  tell application "System Events"
+    tell process "Microsoft PowerPoint"
+      keystroke "a" using command down
+    end tell
+  end tell
+  delay 0.25
+
+  tell application "Microsoft PowerPoint"
+    set targetSelection to selection of active window
+    if selection type of targetSelection is not selection type shapes then ¬
+      error "PowerPoint did not select the retained slide objects"
+    copy shape range (shape range of targetSelection)
+    unselect targetSelection
   end tell
   return "copied"
 end run
@@ -112,15 +136,15 @@ def _require_powerpoint_toolchain() -> None:
             raise PowerPointRenderError(f"Required executable not found: {executable}")
 
 
-def export_powerpoint_group(
+def export_powerpoint_selection(
     pptx_path: Path,
     *,
     slide: int,
-    shape_name: str,
+    shape_indices: list[int],
     output_png: Path,
     dpi: int,
 ) -> None:
-    """Copy one scratch PowerPoint group and rasterize its native PDF payload."""
+    """Have PowerPoint select retained scratch shapes and copy them natively."""
     _require_powerpoint_toolchain()
     pptx_path = Path(pptx_path).resolve()
     output_png = Path(output_png).resolve()
@@ -128,6 +152,8 @@ def export_powerpoint_group(
         raise FileNotFoundError(f"Scratch PPTX not found: {pptx_path}")
     if dpi <= 0:
         raise ValueError("DPI must be positive")
+    if not shape_indices:
+        raise ValueError("Provide at least one PowerPoint shape index")
 
     helper = Path(__file__).with_name("powerpoint_clipboard.swift")
     if not helper.exists():
@@ -147,7 +173,7 @@ def export_powerpoint_group(
         primary_error: BaseException | None = None
         try:
             _run(
-                ["open", "-g", "-a", "Microsoft PowerPoint", str(pptx_path)],
+                ["open", "-a", "Microsoft PowerPoint", str(pptx_path)],
                 timeout=20,
             )
             launched = True
@@ -174,10 +200,10 @@ def export_powerpoint_group(
             while time.monotonic() < copy_deadline:
                 try:
                     if _run_applescript(
-                        _COPY_SCRIPT,
+                        _SELECT_AND_COPY_SCRIPT,
                         pptx_path.name,
                         str(slide),
-                        shape_name,
+                        ",".join(map(str, shape_indices)),
                     ) == "copied":
                         copied = True
                         break

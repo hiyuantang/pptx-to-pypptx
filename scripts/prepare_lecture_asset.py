@@ -16,7 +16,7 @@ from helpers.lecture_shapes import (
     isolate_slide_shapes,
     parse_shape_ids,
 )
-from helpers.powerpoint import export_powerpoint_group
+from helpers.powerpoint import export_powerpoint_selection
 from helpers.pptx_utils import count_slides
 
 
@@ -57,10 +57,10 @@ def load_source_image(
             shape_ids,
             isolated_target,
         )
-        export_powerpoint_group(
+        export_powerpoint_selection(
             isolated_target,
             slide=selection_info["scratch_slide"],
-            shape_name=selection_info["export_shape_name"],
+            shape_indices=selection_info["selected_shape_indices"],
             output_png=rendered,
             dpi=dpi,
         )
@@ -107,7 +107,7 @@ def main() -> None:
         "--shape-ids",
         type=parse_shape_ids,
         help=(
-            "Comma-separated PowerPoint shape IDs to isolate on --slide. Keeps native "
+            "Comma-separated top-level PowerPoint shape IDs to select on --slide. Keeps native "
             "shapes, arrows, text, pictures, and their relationships, copies the exact "
             "selection through Microsoft PowerPoint, and trims transparent exterior pixels"
         ),
@@ -183,7 +183,7 @@ def main() -> None:
                 selection_info["shape_ids"], selection_info["shape_names"]
             )
         )
-        print(f"Isolated slide {selection_info['slide']} shape(s): {selected}")
+        print(f"Selected slide {selection_info['slide']} shape(s): {selected}")
         print("Rendered the exact selection through Microsoft PowerPoint's native clipboard.")
     if stats:
         print(

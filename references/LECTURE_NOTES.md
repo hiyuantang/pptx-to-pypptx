@@ -97,7 +97,7 @@ uv run python <skill-dir>/scripts/prepare_lecture_asset.py \
   --dpi 300 --padding 20
 ```
 
-Select only the teaching object and its attached labels, arrows, highlights, and callouts. Compare every output with the source slide in PowerPoint. Check font, line breaks, geometry, z-order, crop, effects, and completeness. Inspect it on light, dark, and checkerboard backgrounds.
+Use top-level object IDs; when an object is nested, select its containing group ID. Select only the teaching object and its attached labels, arrows, highlights, and callouts. Compare every output with the source slide in PowerPoint. Check font, line breaks, geometry, z-order, crop, effects, and completeness. Inspect it on light, dark, and checkerboard backgrounds.
 
 Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a CSS background to the `<img>` element to hide a bad extraction.
 
