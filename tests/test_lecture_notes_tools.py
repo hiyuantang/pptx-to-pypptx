@@ -1,5 +1,7 @@
+import base64
 import io
 import json
+import shutil
 import sys
 import tempfile
 import unittest
@@ -13,11 +15,14 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from build_lecture_html import build_lecture_html
 from extract_lecture_assets import extract_lecture_assets
 from extract_notes import generate_target_markdown
 from extract_slide import extract_slide
 from finalize_lecture_notes import finalize_markdown
 from helpers.lecture_assets import (
+    add_light_background_underlay,
+    inspect_light_background_risk,
     remove_edge_background,
     trim_transparent,
 )
@@ -464,6 +469,78 @@ Concept prose.
         self.assertEqual(validation["errors"], [])
         self.assertEqual(validation["summary"]["linked_assets"], 1)
         self.assertEqual(validation["summary"]["opaque_rasters"], 0)
+
+    def test_light_page_underlay_repairs_bare_white_foreground(self):
+        image = Image.new("RGBA", (64, 32), (0, 0, 0, 0))
+        ImageDraw.Draw(image).rectangle((10, 14, 53, 17), fill=(255, 255, 255, 255))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            before = Path(tmpdir) / "before.png"
+            after = Path(tmpdir) / "after.png"
+            image.save(before)
+            self.assertTrue(inspect_light_background_risk(before)["likely_unreadable_on_white"])
+
+            repaired, stats = add_light_background_underlay(image)
+            repaired.save(after)
+
+            self.assertTrue(stats["applied"])
+            self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
+            self.assertEqual(repaired.getpixel((0, 0))[3], 0)
+            self.assertEqual(repaired.getpixel((20, 15)), (255, 255, 255, 255))
+            self.assertGreater(repaired.getpixel((20, 12))[3], 0)
+
+    def test_strict_validator_rejects_bare_white_foreground(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            image = Image.new("RGBA", (64, 32), (0, 0, 0, 0))
+            ImageDraw.Draw(image).rectangle((10, 14, 53, 17), fill=(255, 255, 255, 255))
+            image.save(assets / "white-line.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![White line](lecture-notes-assets/white-line.png)"),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                strict_transparency=True,
+            )
+
+        self.assertEqual(validation["summary"]["light_background_risk_rasters"], 1)
+        self.assertTrue(any(
+            "unsupported source-white foreground" in error
+            for error in validation["errors"]
+        ))
+
+    @unittest.skipUnless(shutil.which("pandoc"), "pandoc is required")
+    def test_build_lecture_html_is_white_and_byte_embedded(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            image = Image.new("RGBA", (8, 6), (20, 120, 160, 255))
+            image.putpixel((0, 0), (0, 0, 0, 0))
+            asset = assets / "concept.png"
+            image.save(asset)
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                encoding="utf-8",
+            )
+
+            expected_bytes = asset.read_bytes()
+            document, asset_count = build_lecture_html(markdown, assets)
+
+        encoded = base64.b64encode(expected_bytes).decode("ascii")
+        self.assertEqual(asset_count, 1)
+        self.assertIn("color-scheme: only light", document)
+        self.assertIn("html { background: #ffffff; }", document)
+        self.assertNotIn("color-scheme: dark", document)
+        self.assertIn(f"data:image/png;base64,{encoded}", document)
+        self.assertIn('data-asset="concept.png"', document)
 
     def test_validator_accepts_source_sized_raw_html_image(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -6,7 +6,7 @@ Create learner-facing notes that can replace watching the lecture and opening th
 
 - `lecture-notes.md` as the canonical document.
 - `lecture-notes-assets/` containing only final teaching visuals.
-- `lecture-notes.html` when requested, with the final image bytes embedded so it works offline.
+- `lecture-notes.html` when requested, with a white page and the final image bytes embedded so it works offline.
 
 Do not change the source deck or its speaker notes.
 
@@ -99,7 +99,7 @@ uv run python <skill-dir>/scripts/prepare_lecture_asset.py \
 
 Use top-level object IDs; when an object is nested, select its containing group ID. Select only the teaching object and its attached labels, arrows, highlights, and callouts. Compare every output with the source slide in PowerPoint. Check font, line breaks, geometry, z-order, crop, effects, and completeness. Inspect it on light, dark, and checkerboard backgrounds.
 
-Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a CSS background to the `<img>` element to hide a bad extraction.
+Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills. `prepare_lecture_asset.py` automatically adds a tight contrast underlay only where otherwise-unbacked source-white details would disappear on the white notes page. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
 
 Keep the source-relative display size. When normal Markdown would enlarge an image, use:
 
@@ -121,7 +121,15 @@ uv run python <skill-dir>/scripts/finalize_lecture_notes.py \
   <scratch>/lecture-notes.draft.md --output lecture-notes.md
 ```
 
-When HTML is requested, render it from the final Markdown without changing content or creating new visuals. Embed every image byte and verify that each decoded payload is byte-identical to its final asset.
+When HTML is requested, build it from the final Markdown without changing content or creating new visuals:
+
+```bash
+uv run python <skill-dir>/scripts/build_lecture_html.py \
+  lecture-notes.md --assets-dir lecture-notes-assets \
+  --output lecture-notes.html --overwrite
+```
+
+The page must remain white. The builder embeds every image and verifies that each decoded payload is byte-identical to its final asset.
 
 Run:
 
@@ -145,6 +153,6 @@ Before delivery, confirm:
 - the Table of Contents matches the final headings;
 - notation, examples, contrasts, and numerical claims match the source;
 - every substantive visual family is retained or specifically justified;
-- every asset is source-faithful, correctly sized, and legible on light and dark pages;
-- Markdown links resolve and HTML is self-contained with byte-identical embedded images; and
+- every asset is source-faithful, correctly sized, and legible on the required white page as well as dark and checkerboard review backgrounds;
+- Markdown links resolve and HTML has a white page with byte-identical embedded images; and
 - the notes read as a complete course text for someone who has neither the video nor the slides.

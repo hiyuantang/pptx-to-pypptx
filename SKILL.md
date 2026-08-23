@@ -31,7 +31,7 @@ Replace `<pptx-to-pypptx-dir>` below with the directory that contains this `SKIL
 - Python with `uv`.
 - These packages in the **project-root** environment (add to `pyproject.toml`/`requirements.txt`, then `uv sync` from the project root):
   - `python-pptx>=1.0.0`, `cairosvg>=2.0`, `pillow>=10.0`, `pillow-heif>=1.0`
-- Microsoft PowerPoint on macOS, Swift, and Poppler (`pdftocairo`) for lecture-note object exports.
+- Microsoft PowerPoint on macOS, Swift, and Poppler (`pdftocairo`) for lecture-note object exports; Pandoc for standalone lecture-note HTML.
 
 ## Project layout this skill produces
 
@@ -74,9 +74,10 @@ my-deck/
 | `extract_slide.py` | Dump a slide's shape IDs, names, hierarchy, position, size, text, fill, font, z-order, and `[HIDDEN]` state, plus any **PowerPoint comments**. Use `--verbose` for detail and `--json` for machine output. Accepts `all`. |
 | `extract_notes.py` | Export slide-numbered speaker notes directly from a `.pptx` (`--target`) or generated `slides/*.py` (`--project-dir`). Review the corresponding source slides in Microsoft PowerPoint. |
 | `extract_lecture_assets.py` | Extract Markdown-compatible embedded visual candidates from selected slides without flattening existing transparency. Deduplicate them and write a provenance manifest with slide usage, transforms, exact repeats, composite render candidates, and unresolved media. |
-| `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster or selected native objects (`--shape-ids`). Shape selection keeps only the requested diagram/arrows/text/callouts and copies that exact group through Microsoft PowerPoint into a trimmed transparent render. |
+| `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster or selected native objects (`--shape-ids`). Shape selection keeps only the requested diagram/arrows/text/callouts, copies that exact group through Microsoft PowerPoint, trims the transparent exterior, and protects unsupported source-white details for the required white notes page. |
 | `finalize_lecture_notes.py` | Remove marked temporary slide previews and internal source-slide provenance from an edited draft. Refuse unedited `# Speaker Notes:` or `## Slide N` structure. |
-| `validate_lecture_notes.py` | Validate source-slide and narrative coverage, the completed content/visual ledgers, the clickable nested Table of Contents, math delimiters, image links, asset hygiene, true transparency, CSS backings, and retained slide canvases. Its JSON report embeds both ledgers with hashes so review survives scratch cleanup. |
+| `validate_lecture_notes.py` | Validate source-slide and narrative coverage, the completed content/visual ledgers, the clickable nested Table of Contents, math delimiters, image links, asset hygiene, true transparency, white-page contrast, CSS backings, and retained slide canvases. Its JSON report embeds both ledgers with hashes so review survives scratch cleanup. |
+| `build_lecture_html.py` | Build the final Markdown into deterministic white-background standalone HTML, embed every final asset, and byte-verify each embedded payload. |
 | `add_comment.py` | Leave a **Claude-authored** comment on a slide (`--project-dir`, `--slide`, `--text`). Adds a `shapes.add_comment(...)` call to the slide's file so it attaches on the next `build_deck.py`. Use it when your edit is substantial, fixes a perceived error, or addresses an existing comment — see **Annotating your own changes** below. |
 | `migrate_comments.py` | One-time: move a pre-existing project's `comments/` XML store into its slide files (`--project-dir`, `--apply`). Reads the built deck as the source of truth. Only needed for projects scaffolded before comments moved into `slides/*.py`. |
 | `list_layouts.py` | List layout indices in a deck (for a slide's `LAYOUT` constant). |
@@ -138,6 +139,9 @@ uv run python <pptx-to-pypptx-dir>/scripts/validate_lecture_notes.py \
   --content-ledger /tmp/lecture-source/content-coverage-ledger.md \
   --visual-ledger /tmp/lecture-source/visual-coverage-ledger.md \
   --report-json /tmp/lecture-source/validation-report.json
+uv run python <pptx-to-pypptx-dir>/scripts/build_lecture_html.py \
+  lecture-notes.md --assets-dir lecture-notes-assets \
+  --output lecture-notes.html --overwrite
 
 # Leave a concise Claude-authored comment on slide 71 (attaches on next build)
 uv run python <pptx-to-pypptx-dir>/scripts/add_comment.py \
@@ -155,7 +159,7 @@ Lecture notes are a first-class derivative of the deck, not slide-by-slide speak
 - inspect the actual slides in Microsoft PowerPoint and retain every useful visual relationship through exact object selection;
 - use Markdown for prose, lists, tables, code, and math;
 - preserve transparent backgrounds and source-relative image sizes; and
-- deliver validated Markdown plus byte-embedded standalone HTML when requested.
+- deliver validated Markdown plus white-background, byte-embedded standalone HTML when requested.
 
 Do not edit, scaffold, or rebuild the deck merely to create lecture notes. If a generated project is the source, run `autosync.py` first, then work directly from its current output. Use the deterministic source-extraction and validation scripts defined in the reference workflow; reserve agent judgment for prose transformation and teaching-purpose visual selection.
 
