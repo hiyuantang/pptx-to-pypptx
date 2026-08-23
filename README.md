@@ -74,8 +74,6 @@ tooling changed. (It's a git clone, so `git -C <clone-dir> pull` also works.)
 - Python packages (the agent installs these into each deck **project**, not this
   repo): `python-pptx>=1.0.0`, `cairosvg>=2.0`, `pillow>=10.0`,
   `pillow-heif>=1.0`
-- Optional: LibreOffice and Poppler's `pdftoppm` for general diagnostic slide
-  screenshots; LibreOffice is never used for lecture-note visuals.
 - Microsoft PowerPoint on macOS, Swift, and Poppler's `pdftocairo` for
   lecture-note object exports. Pandoc is optional for a standalone
   embedded-asset HTML companion.
@@ -147,8 +145,7 @@ copies the isolated group through Microsoft PowerPoint's native vector
 clipboard, and writes a tightly trimmed transparent PNG. Preserve the source
 object's relative slide width with a responsive raw HTML `<img>` tag when plain
 Markdown would enlarge it. Inspect each asset at that delivered width on both
-light and dark backgrounds. Do not use LibreOffice or slide-region screenshots
-for lecture-note visuals. Finish by stripping source-slide markers; the
+light and dark backgrounds. Finish by stripping source-slide markers; the
 finalizer refuses a still slide-by-slide draft:
 
 ```bash

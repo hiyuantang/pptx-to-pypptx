@@ -7,20 +7,18 @@ Usage:
     uv run python extract_slide.py "path/to/target.pptx" 4,5,9
     uv run python extract_slide.py "path/to/target.pptx" all
     uv run python extract_slide.py --verbose "path/to/target.pptx" 16
-    uv run python extract_slide.py --json "path/to/target.pptx" 7 --screenshot
+    uv run python extract_slide.py --json "path/to/target.pptx" 7
 """
 
 import argparse
 import json
 import re
-import sys
 import tempfile
 import zipfile
 from pathlib import Path
 
 from helpers.comments import extract_comments
 from helpers.pptx_utils import count_slides, parse_slide_range
-from helpers.rendering import RenderError, render_slides
 from helpers.slide_xml import read_slide_shapes, parse_slide_hidden
 
 
@@ -179,22 +177,6 @@ def extract_slide(slide_xml: Path, slide_num: int, verbose: bool = False, json_m
     return None
 
 
-def _render_screenshots(pptx_path: Path, slides: list[int], out_dir: Path, dpi: int = 150):
-    """Render selected slides to PNG via PDF using LibreOffice + pdftoppm.
-
-    Returns a dict mapping slide number to output PNG path.
-    """
-    try:
-        rendered = render_slides(pptx_path, slides, out_dir, dpi)
-    except (FileNotFoundError, RenderError, ValueError) as exc:
-        print(f"Error: {exc}; cannot render screenshots", file=sys.stderr)
-        sys.exit(1)
-    screenshot_paths = {slide: str(path) for slide, path in rendered.items()}
-    for path in screenshot_paths.values():
-        print(f"Screenshot: {path}")
-    return screenshot_paths
-
-
 def main():
     parser = argparse.ArgumentParser(description="Extract slide layout")
     parser.add_argument("pptx", help="Target PPTX")
@@ -204,20 +186,8 @@ def main():
         help="Show fill, line, font, anchor, wrap, autofit, rotation, z-order, and image hash"
     )
     parser.add_argument(
-        "--screenshot", action="store_true",
-        help="Render the selected slide(s) to PNG screenshot(s)"
-    )
-    parser.add_argument(
-        "--screenshot-dir", type=Path, default=Path.cwd(),
-        help="Directory for screenshots (default: current directory)"
-    )
-    parser.add_argument(
-        "--screenshot-dpi", type=int, default=150,
-        help="DPI for rendered screenshots (default: 150)"
-    )
-    parser.add_argument(
         "--json", action="store_true",
-        help="Output machine-readable JSON (includes screenshot paths when --screenshot is used)"
+        help="Output machine-readable JSON"
     )
     args = parser.parse_args()
 
@@ -241,15 +211,7 @@ def main():
             if args.json:
                 results.append(result)
 
-    screenshot_paths = {}
-    if args.screenshot:
-        screenshot_paths = _render_screenshots(pptx_path, slides, args.screenshot_dir, args.screenshot_dpi)
-
     if args.json:
-        for result in results:
-            slide_num = result.get("slide")
-            if slide_num in screenshot_paths:
-                result["screenshot"] = screenshot_paths[slide_num]
         print(json.dumps(results, indent=2))
 
 
