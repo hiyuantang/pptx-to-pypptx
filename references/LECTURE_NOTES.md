@@ -50,8 +50,8 @@ The governing rule is **complete teaching coverage with selective representation
 | Keeping only a small hand-picked visual set | Visually rich lectures become under-illustrated | Review every slide and every build family in a visual coverage ledger; asset count is never the criterion |
 | Always keeping only the final build state | Earlier cases, errors, before/after states, or contrasts can be distinct teaching points | Keep the final state plus every intermediate state that supports a distinct claim or is referenced by the prose |
 | Recreating a source diagram in HTML, CSS, SVG, or a plotting library | The result changes source geometry, typography, and emphasis | Extract the actual PowerPoint objects or source raster; HTML only lays out and embeds them |
-| Rendering through a substitute application after its fonts or layout diverge | Text wraps, font metrics, math, and object placement no longer match PowerPoint | Export isolated scratch selections through Microsoft PowerPoint when application fidelity matters |
-| Accepting a black, white, or slide-colored rectangle around native shapes | The slide canvas has leaked into the asset | Re-export the selected objects on paired black/white mattes and reconstruct true exterior alpha |
+| Using LibreOffice or another substitute renderer anywhere in the lecture-note visual workflow | Text wraps, font metrics, math, and object placement can differ before the error is noticed | Review the deck and copy every retained object selection through Microsoft PowerPoint |
+| Accepting a black, white, or slide-colored rectangle around native shapes | The slide canvas has leaked into the asset | Re-copy the exact PowerPoint object selection; the native PDF clipboard path preserves exterior alpha |
 | Globally deleting black or white pixels | Legitimate text, equations, screenshots, and interface panels are destroyed | Remove only the exterior slide canvas; preserve meaningful internal fills and edge-connected source content |
 | Calling a PNG “transparent” without compositing it | White or dark labels can disappear on a page of the same color | Inspect explicit light and dark composites at the delivered display width and preserve a local backing or minimal source-derived underlay where needed |
 | Letting every image expand to the page width | Small source objects become visually misleading and blurry | Store the source-relative PowerPoint width and render responsively at that width |
@@ -62,20 +62,19 @@ The governing rule is **complete teaching coverage with selective representation
 1. Identify the exact deck and lecture or unit boundaries. Do not combine separate lectures merely because they share one deck.
 2. If the deck belongs to a generated project, run `autosync.py` first so the notes reflect the current PowerPoint file.
 3. Choose the current working deck: `out/<name>.pptx` for a generated project, or the user-supplied `.pptx` otherwise.
-4. Export the speaker notes and a temporary reference image for every selected slide into scratch space:
+4. Export the speaker notes for every selected slide into scratch space:
 
    ```bash
    uv run python <pptx-to-pypptx-dir>/scripts/extract_notes.py \
      --target "<working-deck.pptx>" --slides <lecture-range-or-all> \
-     --output <scratch-dir>/speaker-notes.md \
-     --slide-images-dir <scratch-dir>/slide-images
+     --output <scratch-dir>/speaker-notes.md
    ```
 
-   The Markdown keeps the real deck number in each `## Slide N: ...` source heading, adds a `lecture-source-slide` marker, and places the matching temporary slide image inside a marked preview block. These images are visual references for editing; they are never final lecture-note assets.
+   The Markdown keeps the real deck number in each `## Slide N: ...` source heading and adds a `lecture-source-slide` marker. Review every selected slide directly in Microsoft PowerPoint; do not generate lecture-note previews through LibreOffice or another substitute renderer.
 
    Use `--project-dir <project-dir>` only when no current `.pptx` exists and the generated slide files are the source of truth. That mode exports numbered notes but cannot render slide references without a built deck.
 
-5. Read the notes and matching preview together, in order. Speaker notes are the primary narrative source. Slide text, equations, and visuals resolve references and verify notation; they are not permission to replace the notes with a new outline.
+5. Read the notes and the PowerPoint slides together, in order. Speaker notes are the primary narrative source. Slide text, equations, and visuals resolve references and verify notation; they are not permission to replace the notes with a new outline.
 6. Copy the source Markdown to a scratch draft. Keep source-slide provenance while editing, for example `<!-- source-slides: 12-15 -->`, so every passage can still be checked against the deck. The finalizer removes these owned markers later.
 
 ## Transform the prose first
@@ -248,7 +247,7 @@ uv run python <pptx-to-pypptx-dir>/scripts/prepare_lecture_asset.py \
   --dpi 300 --padding 20
 ```
 
-`--shape-ids` is the deterministic equivalent of selecting those objects in PowerPoint and copying them. It keeps their native PPTX relationships, removes every unselected slide object, covers inherited background/master chrome, renders the same selection once on black and once on white, reconstructs clean alpha from the two mattes, and trims to the resulting artwork. This avoids the colored antialias fringe left by single-color chroma keying. Selecting a group ID keeps the complete group; selecting child IDs keeps only those children and their required group ancestry. Always inspect the result on light and dark backgrounds.
+`--shape-ids` is the deterministic equivalent of selecting those objects in PowerPoint and copying them. It writes a scratch-only deck, keeps the requested objects and relationships, copies the isolated group through Microsoft PowerPoint's native vector clipboard, restores the prior clipboard, rasterizes at the requested DPI with exterior alpha, and trims the artwork. Selecting a group ID keeps the complete group; selecting child IDs keeps only those children and their required group ancestry. Run this GUI-backed command with permission to open PowerPoint, and always inspect the result on light and dark backgrounds.
 
 Do not interpret a bad first render as evidence that the source diagram is unnecessary. For a useful diagram that renders poorly:
 
@@ -258,35 +257,11 @@ Do not interpret a bad first render as evidence that the source diagram is unnec
 4. compare the asset with the source preview at the expected Markdown display width on both light and dark backgrounds; and
 5. keep it as `retry` in the coverage ledger until it is faithful; do not convert a rendering failure into an omission.
 
-### Rendering-fidelity escalation
+### PowerPoint-native fidelity
 
-The extraction method is not successful merely because it produced a PNG. Compare the rendered selection with the PowerPoint slide for font family and weight, line breaks, symbol coverage, object geometry, z-order, crop, and effects.
+The extraction method is not successful merely because it produced a PNG. Compare every rendered selection with the PowerPoint slide for font family and weight, line breaks, symbol coverage, geometry, z-order, crop, and effects. Lecture-note visuals must not use LibreOffice, slide-region screenshots, or another substitute renderer. If the first selection is incomplete, correct the object IDs and retry. If PowerPoint is unavailable, shows a repair warning, or cannot copy the isolated group faithfully, keep the ledger row as `retry` and report the limit rather than delivering a redraw or fallback render.
 
-If LibreOffice or another substitute renderer changes typography, equations, spacing, or geometry, do not compensate by retyping labels or rebuilding the diagram in HTML/Pillow. Use Microsoft PowerPoint as the renderer when it is available:
-
-1. create scratch copies of the deck; never modify the source deck;
-2. isolate the exact object IDs for each retained visual, preserving groups and z-order;
-3. cover the inherited slide canvas with black in one scratch deck and white in the other;
-4. export both scratch decks to PDF through Microsoft PowerPoint;
-5. rasterize matching pages at high resolution, recover alpha from the paired mattes, trim to the artwork, and retain transparent padding; and
-6. inspect a contact sheet of every output on light, dark, and checkerboard backgrounds.
-
-This workflow preserves the source font renderer and native PowerPoint layout while still removing the slide canvas. Confirm the exported PDF's embedded font names when a prior attempt showed font substitution. If PowerPoint is unavailable and the substitute render is visibly wrong, keep the ledger row as `retry` and report the fidelity limit rather than delivering a redraw as if it were the source. A PowerPoint repair warning or materially different black/white exports also means the isolation failed; rebuild the scratch selection before recovering alpha.
-
-### Region-render fallback
-
-Use a tightly bounded region only when the visual cannot be selected by shape ID without breaking it:
-
-```bash
-uv run python <pptx-to-pypptx-dir>/scripts/prepare_lecture_asset.py \
-  --target "<working-deck.pptx>" --slide <slide-number> --bounds <x,y,w,h> \
-  --output lecture-notes-assets/<semantic-name>.png --dpi 300 \
-  --transparent --trim --padding 20
-```
-
-A region render can accidentally capture neighboring bullets, text, or the slide canvas, so prefer `--shape-ids`. Transparent padding around an opaque full-deck crop is not transparency and must pass the same canvas check as any other asset. An opaque tight crop is acceptable only when its background is intrinsic to the visual and is recorded in the ledger. Never use the temporary whole-slide reference as this fallback.
-
-Native Office Math can display correctly in PowerPoint while appearing blank in LibreOffice when its compatibility fallback is unavailable. Inspect every rendered equation. If rendering drops the math, preserve it as Markdown math or use a verified source render; never deliver a blank callout.
+Inspect every rendered equation. If rendering drops the math, preserve it as Markdown math or keep the source visual in `retry`; never deliver a blank callout.
 
 Additional asset rules:
 
@@ -315,7 +290,7 @@ Do not default every image to `width: 100%`. Preserve how large the selected obj
 
 The percentage comes from the source, not visual guesswork. `max-width: 100%` allows narrow screens to shrink the image without enlarging it beyond its intended page footprint. Do not put `background` or `background-color` on the `<img>` tag: that recreates a rectangular canvas in Markdown and HTML. Preserve required contrast inside the asset with source-native backing shapes or a tightly localized source-derived underlay. If the source object itself was too small to read, make a tighter faithful extraction; do not solve blur by arbitrarily scaling a loose crop.
 
-True alpha is required for diagrams assembled from native shapes, arrows, labels, and callouts. A fully opaque canvas around a native-shape selection is an extraction failure: retry the shape selection or matte render rather than accepting a black, white, or slide-colored rectangle. Inspect edge antialiasing and all labels on both light and dark backgrounds.
+True alpha is required for diagrams assembled from native shapes, arrows, labels, and callouts. A fully opaque canvas around a native-shape selection is an extraction failure: correct the selected object IDs and copy it through PowerPoint again rather than accepting a black, white, or slide-colored rectangle. Inspect edge antialiasing and all labels on both light and dark backgrounds.
 
 Judge contrast from explicit light- and dark-background composites at the delivered display width, not from the transparent PNG alone: image viewers may display transparency as black, white, or a checkerboard. Distinguish the transparent exterior from retained diagram fills. White text inside an opaque blue box, for example, keeps the same contrast on either page background and must not be rejected merely because the asset has alpha. If a label instead floats directly over transparency, or sits on a semitransparent source panel whose contrast changes with the page, first retain its source backing shape when one exists. If no local backing exists because the label relied on the slide canvas, add only the minimum source-derived edge underlay needed for light/dark legibility, keep the original PowerPoint artwork above it, and preserve transparent exterior pixels. Omit the visual only when a faithful, legible composite still cannot be produced.
 

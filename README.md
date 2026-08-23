@@ -74,11 +74,11 @@ tooling changed. (It's a git clone, so `git -C <clone-dir> pull` also works.)
 - Python packages (the agent installs these into each deck **project**, not this
   repo): `python-pptx>=1.0.0`, `cairosvg>=2.0`, `pillow>=10.0`,
   `pillow-heif>=1.0`
-- Optional: [LibreOffice](https://www.libreoffice.org/) and Poppler's
-  `pdftoppm` for rendering slides and composite lecture-note assets to images.
-- Optional: Microsoft PowerPoint for source-faithful selection rendering when a
-  substitute renderer changes fonts or layout, and
-  [Pandoc](https://pandoc.org/) for a standalone embedded-asset HTML companion.
+- Optional: LibreOffice and Poppler's `pdftoppm` for general diagnostic slide
+  screenshots; LibreOffice is never used for lecture-note visuals.
+- Microsoft PowerPoint on macOS, Swift, and Poppler's `pdftocairo` for
+  lecture-note object exports. Pandoc is optional for a standalone
+  embedded-asset HTML companion.
 
 ## Using it
 
@@ -121,14 +121,13 @@ Use ordinary Markdown for prose, true lists and tables, code, and faithful math;
 extract everything else from the actual PowerPoint objects instead of redrawing
 it in HTML or another graphics system.
 
-Create a scratch Markdown source whose numbered notes are paired with the exact
-slide reference image:
+Create a scratch Markdown source, and review the corresponding slides directly
+in Microsoft PowerPoint:
 
 ```bash
 uv run python scripts/extract_notes.py \
   --target lecture.pptx --slides 8-24 \
-  --output /tmp/lecture-source/speaker-notes.md \
-  --slide-images-dir /tmp/lecture-source/slide-images
+  --output /tmp/lecture-source/speaker-notes.md
 ```
 
 After rewriting that source into concept-organized prose, inspect a relevant
@@ -144,14 +143,13 @@ uv run python scripts/prepare_lecture_asset.py \
 ```
 
 The selected-shape command keeps native pictures, shapes, arrows, and text,
-hides every unselected slide object, reconstructs clean transparency from paired
-black/white renders, and writes a tightly trimmed PNG. Preserve the source
+copies the isolated group through Microsoft PowerPoint's native vector
+clipboard, and writes a tightly trimmed transparent PNG. Preserve the source
 object's relative slide width with a responsive raw HTML `<img>` tag when plain
 Markdown would enlarge it. Inspect each asset at that delivered width on both
-light and dark backgrounds, and use Microsoft PowerPoint rendering when another
-application changes the source font or geometry. Finish by stripping temporary
-previews and source-slide markers; the finalizer refuses a still slide-by-slide
-draft:
+light and dark backgrounds. Do not use LibreOffice or slide-region screenshots
+for lecture-note visuals. Finish by stripping source-slide markers; the
+finalizer refuses a still slide-by-slide draft:
 
 ```bash
 uv run python scripts/finalize_lecture_notes.py \
