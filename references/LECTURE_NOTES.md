@@ -51,6 +51,7 @@ The visual question is: would prose, a real Markdown list/table, code, or math p
 Keep:
 
 - photographs, screenshots, charts, timelines, architectures, pipelines, arrows, spatial relationships, model outputs, annotated states, and worked visual examples;
+- concrete scenes, illustrations, and analogies when the visual makes the example or mapping easier to understand;
 - the final state of a progressive build; and
 - any earlier state that teaches a distinct case, contrast, error, result, or referenced intermediate step.
 
@@ -61,11 +62,13 @@ Write as Markdown instead:
 
 Omit decorative backgrounds, logos, divider slides, quiz-only material, and exact visual duplicates. Do not redraw source diagrams in HTML, CSS, SVG, Pillow, or a plotting library.
 
-Use a scratch visual ledger:
+Use a scratch visual ledger with one row per source slide or exact progressive-build family:
 
 | Teaching claim | Source slide(s) / build family | Candidate | Disposition | Reason / result |
 |---|---|---|---|---|
 | Two pretraining objectives | 34-36 | Branching objective diagram | `keep` | Final state retained as `bert-objectives.png`. |
+
+The source-slide/build-family column is mandatory, and the ledger rows together must account for every selected source slide. Record text-only or decorative slides explicitly as `omit`; group multiple slides only when they are an exact duplicate or one progressive-build family. Do not let an unrelated retained visual or a prose explanation stand in for a distinct scene, analogy, worked visual, diagram, or spatial relationship.
 
 Review every slide and build family. Asset count is not a target. A `retry` remains unresolved until the source visual is faithful or a genuine content-based omission is justified.
 
@@ -150,6 +153,7 @@ Use `--allow-opaque` only for a deliberately opaque photograph, screenshot, or i
 Before delivery, confirm:
 
 - all source slides and narrative teaching are covered;
+- the visual ledger accounts for every selected source slide and keeps every visually distinct teaching example;
 - the Table of Contents matches the final headings;
 - notation, examples, contrasts, and numerical claims match the source;
 - every substantive visual family is retained or specifically justified;
