@@ -1,4 +1,5 @@
 import io
+import json
 import sys
 import tempfile
 import unittest
@@ -6,7 +7,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,6 +59,31 @@ def _visual_ledger(rows: list[tuple[str, str, str]]) -> str:
         "Candidate visual | Disposition | Reason / QA result |\n"
         "|---|---|---|---|---|\n"
         f"{body}\n"
+    )
+
+
+def _count_only_pptx(path: Path, slide_count: int) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        for slide in range(1, slide_count + 1):
+            archive.writestr(f"ppt/slides/slide{slide}.xml", "<slide/>")
+
+
+def _source_notes(slide_count: int, narrative_words: int) -> str:
+    markers = "\n".join(
+        f"<!-- lecture-source-slide: {slide} -->\n"
+        f"## Slide {slide}: Topic\n"
+        for slide in range(1, slide_count + 1)
+    )
+    return f"# Speaker Notes: Lecture\n\n{markers}\n{'source ' * narrative_words}\n"
+
+
+def _content_ledger(slide_count: int, *, covered: str | None = None) -> str:
+    covered = covered or f"1-{slide_count}"
+    return (
+        "# Content coverage ledger\n\n"
+        "| Source slide(s) | Teaching unit | Destination in notes | Disposition | Reason |\n"
+        "|---|---|---|---|---|\n"
+        f"| {covered} | Core material | Core Concept | `retain` | Retained completely. |\n"
     )
 
 
@@ -489,6 +515,33 @@ Concept prose.
         self.assertEqual(validation["summary"]["visual_ledger_rows"], 2)
         self.assertEqual(validation["summary"]["visual_ledger_kept"], 1)
 
+    def test_visual_ledger_accepts_concise_alternate_headers(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                encoding="utf-8",
+            )
+            ledger = root / "visual-ledger.md"
+            ledger.write_text(
+                "| Concept | Source family | Visual content | Decision | Editorial reason |\n"
+                "|---|---|---|---|---|\n"
+                "| Architecture | 1 | Encoder stack | keep | Final `concept.png`; QA passed. |\n",
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertEqual(validation["errors"], [])
+
     def test_visual_ledger_rejects_renderer_failure_as_omit(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -737,6 +790,295 @@ Concept prose.
             "Allowed opaque asset is not a linked opaque raster: diagram.png",
             validation["errors"],
         )
+
+    def test_strict_transparency_rejects_transparent_padding_around_slide_canvas(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            image = Image.new("RGBA", (200, 120), (0, 0, 0, 0))
+            ImageDraw.Draw(image).rectangle((8, 8, 191, 111), fill=(0, 0, 0, 255))
+            image.save(assets / "cropped-slide.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(
+                    "![Cropped slide](lecture-notes-assets/cropped-slide.png)"
+                ),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                strict_transparency=True,
+            )
+
+        self.assertTrue(any(
+            "appears to retain a slide-sized opaque canvas: cropped-slide.png" in error
+            for error in validation["errors"]
+        ))
+        self.assertEqual(validation["summary"]["likely_canvas_rasters"], 1)
+
+    def test_strict_transparency_accepts_sparse_transparent_diagram(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            image = Image.new("RGBA", (200, 120), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((20, 40, 70, 80), fill=(20, 40, 60, 255))
+            draw.rectangle((130, 40, 180, 80), fill=(80, 100, 120, 255))
+            draw.line((70, 60, 130, 60), fill=(200, 30, 30, 255), width=4)
+            image.save(assets / "diagram.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Diagram](lecture-notes-assets/diagram.png)"),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                strict_transparency=True,
+            )
+
+        self.assertEqual(validation["errors"], [])
+        self.assertEqual(validation["summary"]["likely_canvas_rasters"], 0)
+
+    def test_strict_transparency_accepts_exact_canvas_allowlist(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            image = Image.new("RGBA", (200, 120), (0, 0, 0, 0))
+            ImageDraw.Draw(image).rectangle((8, 8, 191, 111), fill=(0, 0, 0, 255))
+            image.save(assets / "intrinsic-panel.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(
+                    "![Intrinsic panel](lecture-notes-assets/intrinsic-panel.png)"
+                ),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                strict_transparency=True,
+                allowed_canvas=["intrinsic-panel.png"],
+            )
+
+        self.assertEqual(validation["errors"], [])
+        self.assertEqual(validation["summary"]["allowed_canvas_rasters"], 1)
+
+    def test_strict_transparency_rejects_stale_canvas_allowlist_entry(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (20, 20), (0, 0, 0, 0)).save(assets / "diagram.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Diagram](lecture-notes-assets/diagram.png)"),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                strict_transparency=True,
+                allowed_canvas=["diagram.png"],
+            )
+
+        self.assertIn(
+            "Allowed canvas asset is not a linked likely-canvas raster: diagram.png",
+            validation["errors"],
+        )
+
+    def test_source_content_validation_accepts_complete_coverage(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(" ".join(["learner"] * 20)),
+                encoding="utf-8",
+            )
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 3)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(_source_notes(3, 20), encoding="utf-8")
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(_content_ledger(3), encoding="utf-8")
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertEqual(validation["errors"], [])
+        self.assertEqual(validation["summary"]["source_note_slides"], 3)
+        self.assertEqual(validation["summary"]["content_ledger_covered_slides"], 3)
+        json.dumps(validation)
+
+    def test_source_content_validation_accepts_selected_deck_range(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(" ".join(["learner"] * 20)),
+                encoding="utf-8",
+            )
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 5)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(
+                "# Speaker Notes: Lecture\n\n"
+                "<!-- lecture-source-slide: 2 -->\n## Slide 2: Topic\n"
+                "<!-- lecture-source-slide: 3 -->\n## Slide 3: Topic\n"
+                + "source " * 20,
+                encoding="utf-8",
+            )
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(
+                _content_ledger(5, covered="2-3"),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+                source_slides_spec="2-3",
+            )
+
+        self.assertEqual(validation["errors"], [])
+        self.assertEqual(validation["summary"]["source_slides"], 5)
+        self.assertEqual(validation["summary"]["source_selected_slides"], 2)
+
+    def test_source_content_validation_rejects_missing_last_note_slide(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(_lecture_markdown("learner " * 20), encoding="utf-8")
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 3)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(_source_notes(2, 20), encoding="utf-8")
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(_content_ledger(3), encoding="utf-8")
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertTrue(any(
+            "must be exactly slides 1 through 3 in order (missing 3)" in error
+            for error in validation["errors"]
+        ))
+
+    def test_source_content_validation_rejects_ledger_gap(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(_lecture_markdown("learner " * 20), encoding="utf-8")
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 3)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(_source_notes(3, 20), encoding="utf-8")
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(
+                _content_ledger(3, covered="1-2"),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertIn(
+            "Content coverage ledger does not account for source slide(s): 3",
+            validation["errors"],
+        )
+
+    def test_source_content_validation_rejects_low_narrative_ratio(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(_lecture_markdown(), encoding="utf-8")
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 1)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(_source_notes(1, 100), encoding="utf-8")
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(_content_ledger(1), encoding="utf-8")
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertTrue(any(
+            "Learner-facing narrative is too short" in error
+            for error in validation["errors"]
+        ))
+
+    def test_source_content_validation_warns_below_full_word_parity(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(" ".join(["learner"] * 13)),
+                encoding="utf-8",
+            )
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 1)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(_source_notes(1, 20), encoding="utf-8")
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(_content_ledger(1), encoding="utf-8")
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertEqual(validation["errors"], [])
+        self.assertTrue(any(
+            "Learner-facing narrative remains shorter" in warning
+            for warning in validation["warnings"]
+        ))
+        self.assertAlmostEqual(validation["summary"]["narrative_ratio"], 0.95)
 
     def test_validator_accepts_complete_nested_table_of_contents(self):
         with tempfile.TemporaryDirectory() as tmpdir:

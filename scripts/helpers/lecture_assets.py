@@ -33,6 +33,147 @@ def inspect_raster(path: Path) -> dict:
         }
 
 
+def _largest_component(mask: bytearray, width: int, height: int) -> dict:
+    """Return geometry for the largest 8-connected component in ``mask``."""
+    seen = bytearray(width * height)
+    best = {
+        "pixels": 0,
+        "area_fraction": 0.0,
+        "bbox_fraction": 0.0,
+        "width_fraction": 0.0,
+        "height_fraction": 0.0,
+        "bbox": [0, 0, 0, 0],
+    }
+    for start, enabled in enumerate(mask):
+        if not enabled or seen[start]:
+            continue
+        seen[start] = 1
+        queue = deque([start])
+        pixels = 0
+        start_y, start_x = divmod(start, width)
+        min_x = max_x = start_x
+        min_y = max_y = start_y
+        while queue:
+            position = queue.popleft()
+            y, x = divmod(position, width)
+            pixels += 1
+            min_x = min(min_x, x)
+            max_x = max(max_x, x)
+            min_y = min(min_y, y)
+            max_y = max(max_y, y)
+            for neighbor_y in range(max(0, y - 1), min(height, y + 2)):
+                row = neighbor_y * width
+                for neighbor_x in range(max(0, x - 1), min(width, x + 2)):
+                    neighbor = row + neighbor_x
+                    if mask[neighbor] and not seen[neighbor]:
+                        seen[neighbor] = 1
+                        queue.append(neighbor)
+        if pixels > best["pixels"]:
+            bbox_width = max_x - min_x + 1
+            bbox_height = max_y - min_y + 1
+            total = width * height
+            best = {
+                "pixels": pixels,
+                "area_fraction": pixels / total,
+                "bbox_fraction": bbox_width * bbox_height / total,
+                "width_fraction": bbox_width / width,
+                "height_fraction": bbox_height / height,
+                "bbox": [min_x, min_y, max_x + 1, max_y + 1],
+            }
+    return best
+
+
+def inspect_canvas_risk(path: Path) -> dict:
+    """Detect a slide-sized flat canvas hidden inside a transparent raster.
+
+    The check works on a small thumbnail. It looks for large connected black,
+    white, or quantized flat-color regions whose bounding boxes span most of the
+    image. This catches the common failure mode where transparent padding is
+    added around an otherwise opaque crop of a PowerPoint slide.
+    """
+    with Image.open(path) as original:
+        original.seek(0)
+        image = original.convert("RGBA")
+        alpha_min, alpha_max = image.getchannel("A").getextrema()
+        sample = image.copy()
+    resampling = getattr(Image, "Resampling", Image)
+    sample.thumbnail((360, 240), resampling.LANCZOS)
+    width, height = sample.size
+    pixel_data = (
+        sample.get_flattened_data()
+        if hasattr(sample, "get_flattened_data")
+        else sample.getdata()
+    )
+    pixels = list(pixel_data)
+    total = width * height
+    opaque = bytearray(alpha >= 245 for _, _, _, alpha in pixels)
+
+    black_mask = bytearray(
+        is_opaque and max(red, green, blue) <= 28
+        for is_opaque, (red, green, blue, _) in zip(opaque, pixels)
+    )
+    white_mask = bytearray(
+        is_opaque and min(red, green, blue) >= 242
+        for is_opaque, (red, green, blue, _) in zip(opaque, pixels)
+    )
+    black = _largest_component(black_mask, width, height)
+    white = _largest_component(white_mask, width, height)
+
+    color_counts: dict[int, int] = {}
+    packed_colors: list[int] = []
+    for is_opaque, (red, green, blue, _) in zip(opaque, pixels):
+        packed = (red // 16) * 256 + (green // 16) * 16 + blue // 16
+        packed_colors.append(packed)
+        if is_opaque:
+            color_counts[packed] = color_counts.get(packed, 0) + 1
+    ranked = sorted(color_counts, key=color_counts.get, reverse=True)[:12]
+    flat_components = []
+    for packed in ranked:
+        component = _largest_component(
+            bytearray(
+                is_opaque and color == packed
+                for is_opaque, color in zip(opaque, packed_colors)
+            ),
+            width,
+            height,
+        )
+        red = packed // 256
+        green = (packed // 16) % 16
+        blue = packed % 16
+        component["color_bin"] = [red * 16 + 8, green * 16 + 8, blue * 16 + 8]
+        flat_components.append(component)
+    flat_components.sort(key=lambda item: item["bbox_fraction"], reverse=True)
+    flat_components = flat_components[:5]
+
+    canvas_score = max(
+        black["bbox_fraction"] if black["area_fraction"] >= 0.08 else 0.0,
+        white["bbox_fraction"] if white["area_fraction"] >= 0.08 else 0.0,
+        max(
+            (
+                component["bbox_fraction"]
+                for component in flat_components
+                if component["area_fraction"] >= 0.08
+                and component["width_fraction"] >= 0.65
+                and component["height_fraction"] >= 0.65
+            ),
+            default=0.0,
+        ),
+    )
+    clear_fraction = sum(alpha == 0 for _, _, _, alpha in pixels) / total
+    return {
+        "sample_width": width,
+        "sample_height": height,
+        "alpha_min": alpha_min,
+        "alpha_max": alpha_max,
+        "clear_fraction": clear_fraction,
+        "canvas_score": canvas_score,
+        "largest_black_component": black,
+        "largest_white_component": white,
+        "dominant_flat_components": flat_components,
+        "likely_canvas": canvas_score >= 0.45 or (alpha_min == 255 and alpha_max == 255),
+    }
+
+
 def difference_hash(path: Path) -> str | None:
     """Return a 64-bit dHash for comparing raster candidates, or None on failure."""
     try:

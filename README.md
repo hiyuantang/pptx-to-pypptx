@@ -158,7 +158,11 @@ uv run python scripts/finalize_lecture_notes.py \
   /tmp/lecture-notes.draft.md --output lecture-notes.md
 uv run python scripts/validate_lecture_notes.py \
   lecture-notes.md --assets-dir lecture-notes-assets \
-  --visual-ledger /tmp/lecture-source/visual-coverage-ledger.md
+  --strict-transparency --source-pptx lecture.pptx --source-slides 8-24 \
+  --source-notes /tmp/lecture-source/speaker-notes.md \
+  --content-ledger /tmp/lecture-source/content-coverage-ledger.md \
+  --visual-ledger /tmp/lecture-source/visual-coverage-ledger.md \
+  --report-json /tmp/lecture-source/validation-report.json
 ```
 
 ### Your project
