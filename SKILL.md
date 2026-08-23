@@ -31,7 +31,7 @@ Replace `<pptx-to-pypptx-dir>` below with the directory that contains this `SKIL
 - Python with `uv`.
 - These packages in the **project-root** environment (add to `pyproject.toml`/`requirements.txt`, then `uv sync` from the project root):
   - `python-pptx>=1.0.0`, `cairosvg>=2.0`, `pillow>=10.0`, `pillow-heif>=1.0`
-- LibreOffice (`soffice`) and Poppler (`pdftoppm`) only when rendering screenshots or composite lecture assets from slide regions.
+- Microsoft PowerPoint on macOS, Swift, and Poppler (`pdftocairo`) for lecture-note object exports. LibreOffice is not a lecture-note renderer.
 
 ## Project layout this skill produces
 
@@ -72,9 +72,9 @@ my-deck/
 | `generate_slides.py` | Fully overwrite selected `slides/sNN_*.py` from the target. `--slides` is required (`4` \| `2-5` \| `3,7,9`); there is no `all`. |
 | `sync_slide_numbers.py` | Reserve slots (`--add`) or close gaps (`--delete`) by renaming `slides/s*.py`. Run **before** `generate_slides.py`; only renames/deletes files. Add `--apply` to act (default is a dry run). |
 | `extract_slide.py` | Dump a slide's shape IDs, names, hierarchy, position, size, text, fill, font, z-order, and `[HIDDEN]` state, plus any **PowerPoint comments**. `--verbose` for detail, `--screenshot` for a PNG, `--json` for machine output. Accepts `all`. |
-| `extract_notes.py` | Export slide-numbered speaker notes directly from a `.pptx` (`--target`) or generated `slides/*.py` (`--project-dir`). With `--slide-images-dir`, render and link a temporary full-slide reference for each selected slide. |
+| `extract_notes.py` | Export slide-numbered speaker notes directly from a `.pptx` (`--target`) or generated `slides/*.py` (`--project-dir`). Review the corresponding source slides in Microsoft PowerPoint. |
 | `extract_lecture_assets.py` | Extract Markdown-compatible embedded visual candidates from selected slides without flattening existing transparency. Deduplicate them and write a provenance manifest with slide usage, transforms, exact repeats, composite render candidates, and unresolved media. |
-| `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster, a tightly bounded PPTX region, or selected native objects (`--shape-ids`). Shape selection keeps only the requested diagram/arrows/text/callouts and automatically produces a trimmed transparent render. |
+| `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster or selected native objects (`--shape-ids`). Shape selection keeps only the requested diagram/arrows/text/callouts and copies that exact group through Microsoft PowerPoint into a trimmed transparent render. |
 | `finalize_lecture_notes.py` | Remove marked temporary slide previews and internal source-slide provenance from an edited draft. Refuse unedited `# Speaker Notes:` or `## Slide N` structure. |
 | `validate_lecture_notes.py` | Validate source-slide and narrative coverage, the completed content/visual ledgers, the clickable nested Table of Contents, math delimiters, image links, asset hygiene, true transparency, CSS backings, and retained slide canvases. Its JSON report embeds both ledgers with hashes so review survives scratch cleanup. |
 | `add_comment.py` | Leave a **Claude-authored** comment on a slide (`--project-dir`, `--slide`, `--text`). Adds a `shapes.add_comment(...)` call to the slide's file so it attaches on the next `build_deck.py`. Use it when your edit is substantial, fixes a perceived error, or addresses an existing comment — see **Annotating your own changes** below. |
@@ -117,8 +117,7 @@ uv run python <pptx-to-pypptx-dir>/scripts/extract_slide.py "<target.pptx>" 7 --
 # Extract lecture-note source material directly from a deck
 uv run python <pptx-to-pypptx-dir>/scripts/extract_notes.py \
   --target "<target.pptx>" --slides all \
-  --output /tmp/lecture-source/speaker-notes.md \
-  --slide-images-dir /tmp/lecture-source/slide-images
+  --output /tmp/lecture-source/speaker-notes.md
 uv run python <pptx-to-pypptx-dir>/scripts/extract_lecture_assets.py \
   "<target.pptx>" --slides 1-20 --output-dir /tmp/lecture-candidates \
   --manifest /tmp/lecture-assets.json
@@ -158,7 +157,7 @@ Lecture notes are a first-class derivative of the deck, not slide-by-slide speak
 - use temporary slide-numbered previews only to edit and verify the prose, then select diagrams or images from the prose's actual teaching needs rather than from every slide;
 - use Markdown for prose, real lists/tables, code, and math, while retaining source PowerPoint visuals for photographs, screenshots, charts, timelines, architectures, pipelines, arrows, spatial relationships, model outputs, and annotated states;
 - complete and validate a scratch visual-coverage ledger that accounts for every substantive visual teaching claim and multi-slide build family, retaining the final complete state plus every distinct case, result, contrast, or referenced intermediate state;
-- extract the actual PowerPoint objects instead of redrawing diagrams in HTML or another graphics system, and escalate to Microsoft PowerPoint rendering when substitute renderers change fonts or layout;
+- extract the actual PowerPoint objects instead of redrawing diagrams in HTML or another graphics system, and render every lecture-note selection through Microsoft PowerPoint rather than a substitute application;
 - require true exterior alpha for native-shape diagrams, preserve meaningful intrinsic panel backgrounds, verify exposed labels on light and dark pages, and keep each image at its source-relative PowerPoint width;
 - optionally generate a standalone HTML companion with byte-embedded final assets while keeping Markdown canonical; and
 - remove source-slide markers before delivery and verify content coverage, notation, visual fidelity, transparency, sizing, every relative asset link, and requested HTML portability.

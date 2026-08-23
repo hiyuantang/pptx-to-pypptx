@@ -22,7 +22,11 @@ from helpers.lecture_assets import (
     remove_edge_background,
     trim_transparent,
 )
-from helpers.lecture_shapes import isolate_slide_shapes, parse_shape_ids
+from helpers.lecture_shapes import (
+    POWERPOINT_EXPORT_GROUP_NAME,
+    isolate_slide_shapes,
+    parse_shape_ids,
+)
 from helpers.pptx_utils import read_slide_size
 from helpers.slide_xml import read_slide_shapes
 from prepare_lecture_asset import prepare_asset
@@ -201,9 +205,22 @@ def _transparent_png() -> bytes:
 
 def make_fixture_pptx(path: Path) -> None:
     presentation = f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:presentation xmlns:p="{P}"><p:sldSz cx="12192000" cy="6858000"/></p:presentation>'''
+<p:presentation xmlns:p="{P}" xmlns:r="{R}">
+  <p:sldIdLst>
+    <p:sldId id="256" r:id="rIdSlide1"/>
+    <p:sldId id="257" r:id="rIdSlide2"/>
+  </p:sldIdLst>
+  <p:sldSz cx="12192000" cy="6858000"/>
+</p:presentation>'''
+    presentation_rels = f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="{PKG_R}">
+  <Relationship Id="rIdSlide1" Type="{R}/slide" Target="slides/slide1.xml"/>
+  <Relationship Id="rIdSlide2" Type="{R}/slide" Target="slides/slide2.xml"/>
+  <Relationship Id="rIdTheme" Type="{R}/theme" Target="theme/theme1.xml"/>
+</Relationships>'''
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("ppt/presentation.xml", presentation)
+        archive.writestr("ppt/_rels/presentation.xml.rels", presentation_rels)
         archive.writestr("ppt/slides/slide1.xml", _slide_xml("First Topic"))
         archive.writestr("ppt/slides/slide2.xml", _slide_xml("Second Topic"))
         archive.writestr("ppt/slides/_rels/slide1.xml.rels", _slide_rels(include_notes=True))
@@ -227,21 +244,18 @@ class LectureNotesToolTests(unittest.TestCase):
         self.assertIn("_No speaker notes._", markdown)
         self.assertNotIn("\n1\n", markdown)
 
-    def test_extract_notes_links_temporary_previews_by_actual_slide_number(self):
+    def test_extract_notes_selected_slide_keeps_actual_slide_number(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             target = Path(tmpdir) / "lecture.pptx"
             make_fixture_pptx(target)
             markdown = generate_target_markdown(
                 target,
                 selected_slides=[2],
-                preview_paths={2: "slide-images/slide_2.png"},
             )
 
         self.assertNotIn("## Slide 1:", markdown)
         self.assertIn("<!-- lecture-source-slide: 2 -->", markdown)
         self.assertIn("## Slide 2: Second Topic", markdown)
-        self.assertIn("(slide-images/slide_2.png)", markdown)
-        self.assertIn("<!-- lecture-source-preview:start -->", markdown)
 
     def test_finalize_removes_preview_and_provenance_markers(self):
         draft = """# Lecture title
@@ -268,7 +282,7 @@ Concept prose.
         with self.assertRaisesRegex(ValueError, "slide-number headings"):
             finalize_markdown(draft)
 
-    def test_isolate_slide_shapes_keeps_only_requested_object_and_background(self):
+    def test_isolate_slide_shapes_wraps_only_requested_object_for_powerpoint(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             target = root / "lecture.pptx"
@@ -279,16 +293,58 @@ Concept prose.
 
             with zipfile.ZipFile(isolated, "r") as archive:
                 slide_xml = ET.fromstring(archive.read("ppt/slides/slide1.xml"))
+            shape_tree = slide_xml.find(f".//{{{P}}}spTree")
+            top_level = [
+                child for child in list(shape_tree)
+                if child.tag not in {f"{{{P}}}nvGrpSpPr", f"{{{P}}}grpSpPr"}
+            ]
             identities = {
                 int(node.get("id")): node.get("name")
                 for node in slide_xml.findall(f".//{{{P}}}cNvPr")
             }
 
         self.assertEqual(result["shape_ids"], [3])
+        self.assertEqual(result["export_shape_name"], POWERPOINT_EXPORT_GROUP_NAME)
         self.assertIn(3, identities)
         self.assertEqual(identities[3], "Picture 3")
         self.assertNotIn(2, identities)
-        self.assertIn("Lecture asset temporary background", identities.values())
+        self.assertIn(POWERPOINT_EXPORT_GROUP_NAME, identities.values())
+        self.assertNotIn("Lecture asset temporary background", identities.values())
+        self.assertEqual(len(top_level), 1)
+        self.assertEqual(top_level[0].tag, f"{{{P}}}grpSp")
+
+    def test_isolate_slide_shapes_exposes_selected_source_slide_as_scratch_slide_one(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            target = root / "lecture.pptx"
+            isolated = root / "isolated.pptx"
+            make_fixture_pptx(target)
+
+            result = isolate_slide_shapes(target, 2, [3], isolated)
+
+            with zipfile.ZipFile(isolated, "r") as archive:
+                presentation = ET.fromstring(archive.read("ppt/presentation.xml"))
+                relationships = ET.fromstring(
+                    archive.read("ppt/_rels/presentation.xml.rels")
+                )
+            slide_ids = presentation.findall(f".//{{{P}}}sldId")
+            slide_relationships = [
+                relationship
+                for relationship in relationships.findall(f"{{{PKG_R}}}Relationship")
+                if relationship.get("Type", "").endswith("/slide")
+            ]
+            theme_relationships = [
+                relationship
+                for relationship in relationships.findall(f"{{{PKG_R}}}Relationship")
+                if relationship.get("Type", "").endswith("/theme")
+            ]
+
+        self.assertEqual(result["scratch_slide"], 1)
+        self.assertEqual(len(slide_ids), 1)
+        self.assertEqual(slide_ids[0].get(f"{{{R}}}id"), "rIdSlide2")
+        self.assertEqual(len(slide_relationships), 1)
+        self.assertEqual(slide_relationships[0].get("Id"), "rIdSlide2")
+        self.assertEqual(len(theme_relationships), 1)
 
     def test_shape_id_parser_deduplicates_and_validates(self):
         self.assertEqual(parse_shape_ids("7, 3,7"), [7, 3])
