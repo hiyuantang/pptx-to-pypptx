@@ -1052,6 +1052,122 @@ Concept prose.
 
         self.assertEqual(validation["errors"], [])
 
+    def test_visual_ledger_accepts_progressive_equations_as_math(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                encoding="utf-8",
+            )
+            ledger = root / "visual-ledger.md"
+            ledger.write_text(
+                _visual_ledger([
+                    ("Architecture diagram", "keep", "Final asset `concept.png`; QA passed."),
+                    (
+                        "Progressive equation reveal",
+                        "omit",
+                        "The equations are transcribed as display math; placement carries no "
+                        "instructional spatial relationship.",
+                    ),
+                ]),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertEqual(validation["errors"], [])
+
+    def test_visual_ledger_rejects_markdown_claimed_as_exact_visual_repeat(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                encoding="utf-8",
+            )
+            ledger = root / "visual-ledger.md"
+            ledger.write_text(
+                _visual_ledger([
+                    ("Architecture diagram", "keep", "Final asset `concept.png`; QA passed."),
+                    (
+                        "Masked-word prediction and loss arrows",
+                        "omit",
+                        "The task and loss sequence are preserved as an ordered Markdown list. "
+                        "This candidate is an exact visual duplicate of the retained Markdown "
+                        "content; no instructional spatial relationship is lost.",
+                    ),
+                ]),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertTrue(any(
+            "another retained visual asset" in error
+            for error in validation["errors"]
+        ))
+
+    def test_visual_ledger_rejects_overview_replaced_by_detailed_diagram(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(
+                assets / "self-attention-block.png"
+            )
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(
+                    "![Detailed block](lecture-notes-assets/self-attention-block.png)"
+                ),
+                encoding="utf-8",
+            )
+            ledger = root / "visual-ledger.md"
+            ledger.write_text(
+                _visual_ledger([
+                    (
+                        "Detailed architecture diagram",
+                        "keep",
+                        "Final asset `self-attention-block.png`; QA passed.",
+                    ),
+                    (
+                        "High-level input/block/output boxes",
+                        "omit",
+                        "This is an exact conceptual recap of the retained detailed "
+                        "`self-attention-block.png`; the mapping is preserved in prose. "
+                        "This candidate is an exact visual duplicate of the retained Markdown "
+                        "content; no instructional spatial relationship is lost.",
+                    ),
+                ]),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertTrue(any(
+            "another retained visual asset" in error
+            for error in validation["errors"]
+        ))
+
     def test_visual_ledger_rejects_unresolved_retry(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
