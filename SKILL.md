@@ -76,7 +76,7 @@ my-deck/
 | `extract_lecture_assets.py` | Extract Markdown-compatible embedded visual candidates from selected slides without flattening existing transparency. Deduplicate them and write a provenance manifest with slide usage, transforms, exact repeats, composite render candidates, and unresolved media. |
 | `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster, a tightly bounded PPTX region, or selected native objects (`--shape-ids`). Shape selection keeps only the requested diagram/arrows/text/callouts and automatically produces a trimmed transparent render. |
 | `finalize_lecture_notes.py` | Remove marked temporary slide previews and internal source-slide provenance from an edited draft. Refuse unedited `# Speaker Notes:` or `## Slide N` structure. |
-| `validate_lecture_notes.py` | Validate the clickable nested Table of Contents, required Markdown math delimiters, Markdown or source-sized raw HTML image links, alt text, local asset containment, file existence, unused assets, raster transparency, and the completed visual-coverage ledger. `--strict-transparency` rejects opaque rasters unless an intrinsic screenshot, photo, or panel is exactly allowlisted with `--allow-opaque`. |
+| `validate_lecture_notes.py` | Validate source-slide and narrative coverage, the completed content/visual ledgers, the clickable nested Table of Contents, math delimiters, image links, asset hygiene, true transparency, and likely retained slide canvases. It can write a JSON report containing every error, warning, count, and image check. |
 | `add_comment.py` | Leave a **Claude-authored** comment on a slide (`--project-dir`, `--slide`, `--text`). Adds a `shapes.add_comment(...)` call to the slide's file so it attaches on the next `build_deck.py`. Use it when your edit is substantial, fixes a perceived error, or addresses an existing comment — see **Annotating your own changes** below. |
 | `migrate_comments.py` | One-time: move a pre-existing project's `comments/` XML store into its slide files (`--project-dir`, `--apply`). Reads the built deck as the source of truth. Only needed for projects scaffolded before comments moved into `slides/*.py`. |
 | `list_layouts.py` | List layout indices in a deck (for a slide's `LAYOUT` constant). |
@@ -116,7 +116,7 @@ uv run python <pptx-to-pypptx-dir>/scripts/extract_slide.py "<target.pptx>" 7 --
 
 # Extract lecture-note source material directly from a deck
 uv run python <pptx-to-pypptx-dir>/scripts/extract_notes.py \
-  --target "<target.pptx>" --slides 1-20 \
+  --target "<target.pptx>" --slides all \
   --output /tmp/lecture-source/speaker-notes.md \
   --slide-images-dir /tmp/lecture-source/slide-images
 uv run python <pptx-to-pypptx-dir>/scripts/extract_lecture_assets.py \
@@ -134,7 +134,11 @@ uv run python <pptx-to-pypptx-dir>/scripts/finalize_lecture_notes.py \
   /tmp/lecture-notes.draft.md --output lecture-notes.md
 uv run python <pptx-to-pypptx-dir>/scripts/validate_lecture_notes.py \
   lecture-notes.md --assets-dir lecture-notes-assets --strict-transparency \
-  --visual-ledger /tmp/lecture-source/visual-coverage-ledger.md
+  --source-pptx "<working-deck.pptx>" \
+  --source-notes /tmp/lecture-source/speaker-notes.md \
+  --content-ledger /tmp/lecture-source/content-coverage-ledger.md \
+  --visual-ledger /tmp/lecture-source/visual-coverage-ledger.md \
+  --report-json /tmp/lecture-source/validation-report.json
 
 # Leave a concise Claude-authored comment on slide 71 (attaches on next build)
 uv run python <pptx-to-pypptx-dir>/scripts/add_comment.py \

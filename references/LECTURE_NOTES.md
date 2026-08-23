@@ -66,7 +66,7 @@ The governing rule is **complete teaching coverage with selective representation
 
    ```bash
    uv run python <pptx-to-pypptx-dir>/scripts/extract_notes.py \
-     --target "<working-deck.pptx>" --slides <lecture-range> \
+     --target "<working-deck.pptx>" --slides <lecture-range-or-all> \
      --output <scratch-dir>/speaker-notes.md \
      --slide-images-dir <scratch-dir>/slide-images
    ```
@@ -117,6 +117,8 @@ Apply these rules:
 - Read the final notes against the source in order. The source-to-notes audit is complete only when every instructional passage has a destination or a recorded narrow omission.
 
 Do not start from a target length. The source determines how long a stand-alone lecture replacement needs to be.
+
+Save this table as `<scratch-dir>/content-coverage-ledger.md`; the final validator checks that it accounts for every selected source slide and measures the narrative word ratio independently.
 
 ## Organize the Markdown
 
@@ -269,7 +271,7 @@ If LibreOffice or another substitute renderer changes typography, equations, spa
 5. rasterize matching pages at high resolution, recover alpha from the paired mattes, trim to the artwork, and retain transparent padding; and
 6. inspect a contact sheet of every output on light, dark, and checkerboard backgrounds.
 
-This workflow preserves the source font renderer and native PowerPoint layout while still removing the slide canvas. Confirm the exported PDF's embedded font names when a prior attempt showed font substitution. If PowerPoint is unavailable and the substitute render is visibly wrong, keep the ledger row as `retry` and report the fidelity limit rather than delivering a redraw as if it were the source.
+This workflow preserves the source font renderer and native PowerPoint layout while still removing the slide canvas. Confirm the exported PDF's embedded font names when a prior attempt showed font substitution. If PowerPoint is unavailable and the substitute render is visibly wrong, keep the ledger row as `retry` and report the fidelity limit rather than delivering a redraw as if it were the source. A PowerPoint repair warning or materially different black/white exports also means the isolation failed; rebuild the scratch selection before recovering alpha.
 
 ### Region-render fallback
 
@@ -282,7 +284,7 @@ uv run python <pptx-to-pypptx-dir>/scripts/prepare_lecture_asset.py \
   --transparent --trim --padding 20
 ```
 
-A region render can accidentally capture neighboring bullets or text, so prefer `--shape-ids`. An opaque tight crop is acceptable when transparency would erase intended white marks, formulas, labels, or a non-flat background. Never use the temporary whole-slide reference as this fallback.
+A region render can accidentally capture neighboring bullets, text, or the slide canvas, so prefer `--shape-ids`. Transparent padding around an opaque full-deck crop is not transparency and must pass the same canvas check as any other asset. An opaque tight crop is acceptable only when its background is intrinsic to the visual and is recorded in the ledger. Never use the temporary whole-slide reference as this fallback.
 
 Native Office Math can display correctly in PowerPoint while appearing blank in LibreOffice when its compatibility fallback is unavailable. Inspect every rendered equation. If rendering drops the math, preserve it as Markdown math or use a verified source render; never deliver a blank callout.
 
@@ -380,9 +382,14 @@ Run the deterministic link and asset check in strict-transparency mode. Omit `--
 uv run python <pptx-to-pypptx-dir>/scripts/validate_lecture_notes.py \
   lecture-notes.md --assets-dir lecture-notes-assets \
   --strict-transparency \
+  --source-pptx "<working-deck.pptx>" \
+  --source-slides <lecture-range-or-all> \
+  --source-notes <scratch-dir>/speaker-notes.md \
+  --content-ledger <scratch-dir>/content-coverage-ledger.md \
   --visual-ledger <scratch-dir>/visual-coverage-ledger.md \
+  --report-json <scratch-dir>/validation-report.json \
   --allow-opaque application-screenshot.png \
   --allow-opaque source-photograph.jpg
 ```
 
-The validator rejects temporary `slide-images/slide_N.png` references so source previews cannot leak into the final notes. It also rejects unresolved ledger retries, rendering failures recorded as omissions, diagrammatic text substitutions without the required spatial justification, and disagreement between retained assets and Markdown links. In strict mode it rejects every opaque raster that is not exactly allowlisted, including stale allowlist entries. Resolve every error and warning before delivery. If the only remaining warning is that the document has no image links, the coverage ledger must demonstrate that the source lecture truly has no instructionally useful visual.
+The validator rejects incomplete note extraction, uncovered source slides, material narrative loss, temporary previews, unresolved retries, rendering failures recorded as omissions, diagrammatic text substitutions without spatial justification, retained slide canvases, and disagreement between retained assets and Markdown links. Resolve every error, review every warning in the JSON report, and include the exact validator output when handing off. `--allow-canvas` is reserved for a tightly cropped intrinsic panel that the detector intentionally flags; stale allowlist entries fail. If the only remaining warning is that the document has no image links, the coverage ledger must demonstrate that the source lecture truly has no instructionally useful visual.
