@@ -60,14 +60,15 @@ def _unsupported_light_foreground_mask(
     visible = alpha.point(lambda value: 255 if value >= 48 else 0)
     candidates = ImageChops.multiply(ImageChops.multiply(light, neutral), visible)
 
-    # A light component is safe when any part of it sits beside an actual
-    # contrasting source pixel. This recognizes white text inside colored
-    # shapes and white shapes with a real outline without mistaking the light
-    # pixels' own antialiasing for a background.
+    # A light component is safe when it has dense local backing, a sufficiently
+    # dark outline around much of the component, or is a compact fill enclosed
+    # by another shape. This avoids treating faint antialiasing as backing.
     dark = maximum.point(lambda value: 255 if value <= 188 else 0)
     colorful = chroma.point(lambda value: 255 if value >= 44 else 0)
-    support = ImageChops.multiply(ImageChops.lighter(dark, colorful), visible)
-    support = support.filter(ImageFilter.MaxFilter(support_radius * 2 + 1))
+    raw_support = ImageChops.multiply(ImageChops.lighter(dark, colorful), visible)
+    strong_dark = maximum.point(lambda value: 255 if value <= 112 else 0)
+    strong_support = ImageChops.multiply(strong_dark, visible)
+    support = raw_support.filter(ImageFilter.MaxFilter(support_radius * 2 + 1))
     supported_candidates = ImageChops.multiply(candidates, support)
 
     width, height = candidates.size
@@ -82,12 +83,22 @@ def _unsupported_light_foreground_mask(
         queue = deque([start])
         component: list[int] = []
         has_support = False
+        min_x = width
+        min_y = height
+        max_x = 0
+        max_y = 0
+        supported_count = 0
         while queue:
             index = queue.popleft()
             component.append(index)
             has_support = has_support or bool(supported_pixels[index])
+            supported_count += bool(supported_pixels[index])
             x = index % width
             y = index // width
+            min_x = min(min_x, x)
+            min_y = min(min_y, y)
+            max_x = max(max_x, x)
+            max_y = max(max_y, y)
             for dy in (-1, 0, 1):
                 neighbor_y = y + dy
                 if not 0 <= neighbor_y < height:
@@ -101,6 +112,36 @@ def _unsupported_light_foreground_mask(
                     if unseen[neighbor]:
                         unseen[neighbor] = 0
                         queue.append(neighbor)
+
+        if has_support:
+            component_width = max_x - min_x + 1
+            component_height = max_y - min_y + 1
+            expanded = (
+                max(0, min_x - support_radius),
+                max(0, min_y - support_radius),
+                min(width, max_x + support_radius + 1),
+                min(height, max_y + support_radius + 1),
+            )
+            expanded_area = (expanded[2] - expanded[0]) * (expanded[3] - expanded[1])
+            support_pixels_nearby = raw_support.crop(expanded).histogram()[255]
+            support_density = support_pixels_nearby / expanded_area
+            supported_fraction = supported_count / len(component)
+            strong_support_pixels = strong_support.crop(expanded).histogram()[255]
+            strong_support_density = strong_support_pixels / expanded_area
+            component_density = len(component) / (component_width * component_height)
+            strong_outline = (
+                strong_support_density >= 0.04
+                and supported_fraction >= 0.30
+            )
+            compact_enclosed_fill = (
+                component_density >= 0.45
+                and min(component_width, component_height) >= max(12, support_radius * 3)
+            )
+            has_support = (
+                support_density >= 0.18
+                or strong_outline
+                or compact_enclosed_fill
+            )
         if not has_support:
             for index in component:
                 unsupported_pixels[index] = 255

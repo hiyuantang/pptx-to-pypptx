@@ -102,7 +102,7 @@ uv run python <skill-dir>/scripts/prepare_lecture_asset.py \
 
 Use top-level object IDs; when an object is nested, select its containing group ID. Select only the teaching object and its attached labels, arrows, highlights, and callouts. Compare every output with the source slide in PowerPoint. Check font, line breaks, geometry, z-order, crop, effects, and completeness. Inspect it on light, dark, and checkerboard backgrounds.
 
-Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills. `prepare_lecture_asset.py` automatically adds a tight contrast underlay only where otherwise-unbacked source-white details would disappear on the white notes page. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
+Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills. `prepare_lecture_asset.py` automatically adds a tight contrast underlay only where otherwise-unbacked source-white details would disappear on the white notes page. A faint antialiased or one-pixel outline is not sufficient backing: inspect equations, labels, and thin rules at native size on white. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
 
 Keep the source-relative display size. When normal Markdown would enlarge an image, use:
 

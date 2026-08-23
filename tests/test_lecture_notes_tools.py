@@ -489,6 +489,42 @@ Concept prose.
             self.assertEqual(repaired.getpixel((20, 15)), (255, 255, 255, 255))
             self.assertGreater(repaired.getpixel((20, 12))[3], 0)
 
+    def test_light_page_underlay_repairs_white_rule_with_thin_outline(self):
+        image = Image.new("RGBA", (640, 80), (0, 0, 0, 0))
+        ImageDraw.Draw(image).rectangle(
+            (20, 32, 619, 43),
+            fill=(255, 255, 255, 255),
+            outline=(216, 216, 216, 255),
+            width=1,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            before = Path(tmpdir) / "before.png"
+            after = Path(tmpdir) / "after.png"
+            image.save(before)
+            self.assertTrue(inspect_light_background_risk(before)["likely_unreadable_on_white"])
+
+            repaired, stats = add_light_background_underlay(image)
+            repaired.save(after)
+
+            self.assertTrue(stats["applied"])
+            self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
+
+    def test_light_page_detector_accepts_compact_white_fill_inside_color(self):
+        image = Image.new("RGBA", (96, 64), (0, 0, 0, 0))
+        drawing = ImageDraw.Draw(image)
+        drawing.ellipse((12, 6, 64, 58), fill=(250, 210, 60, 255))
+        drawing.ellipse((28, 22, 48, 42), fill=(255, 255, 255, 255))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "colored-enclosure.png"
+            image.save(path)
+            self.assertFalse(inspect_light_background_risk(path)["likely_unreadable_on_white"])
+
+        repaired, stats = add_light_background_underlay(image)
+        self.assertFalse(stats["applied"])
+        self.assertEqual(repaired.tobytes(), image.tobytes())
+
     def test_strict_validator_rejects_bare_white_foreground(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
