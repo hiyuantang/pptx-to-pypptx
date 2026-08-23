@@ -52,6 +52,8 @@ Keep:
 
 - photographs, screenshots, charts, timelines, architectures, pipelines, arrows, spatial relationships, model outputs, annotated states, and worked visual examples;
 - concrete scenes, illustrations, and analogies when the visual makes the example or mapping easier to understand;
+- distinct directional process states, including a forward computation and its reverse feedback or gradient path;
+- a high-level input-to-output overview when it answers a different teaching question from a detailed internal-mechanism diagram;
 - the final state of a progressive build; and
 - any earlier state that teaches a distinct case, contrast, error, result, or referenced intermediate step.
 
@@ -79,6 +81,8 @@ Use a scratch visual ledger with one row per source slide or exact progressive-b
 | Two pretraining objectives | 34-36 | Branching objective diagram | `keep` | Final state retained as `bert-objectives.png`. |
 
 The source-slide/build-family column is mandatory, and the ledger rows together must account for every selected source slide. Record text-only or decorative slides explicitly as `omit`; group multiple slides only when they are an exact duplicate or one progressive-build family. Do not let an unrelated retained visual or a prose explanation stand in for a distinct scene, analogy, worked visual, diagram, or spatial relationship.
+
+An exact-repeat omission must name another retained visual asset that is actually the same or near-identical visual. Markdown, prose, a table, an equation, or a list never counts as the retained visual. Forward and reverse arrows are different states, and an overview is not a duplicate of a detailed mechanism merely because both describe the same system.
 
 Review every slide and build family. Asset count is not a target. A `retry` remains unresolved until the source visual is faithful or a genuine content-based omission is justified. Never turn a required teaching visual into an omission because extraction or validation failed.
 

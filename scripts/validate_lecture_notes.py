@@ -50,11 +50,12 @@ VISUAL_LEDGER_RENDER_FAILURE = re.compile(
     r"extract(?:ion|ed|ing)?|opaque|transparen(?:cy|t))\b"
 )
 VISUAL_LEDGER_HIGH_RISK = re.compile(
-    r"(?i)\b(?:diagrams?|pipelines?|architectures?|flows?|process(?:es)?|progressive|"
+    r"(?i)\b(?:diagrams?|pipelines?|architectures?|flows?|process(?:es)?|"
     r"before[/-]after|before-and-after|workflow|state|model output|annotated|"
     r"task heads?|head pipelines?|scenes?|analog(?:y|ies)|illustrations?|cartoons?|"
     r"photographs?|photos?|screenshots?|charts?|timelines?|plots?|graphs?|maps?|"
-    r"geometr(?:y|ies)|spatial relationships?|worked visuals?)\b"
+    r"geometr(?:y|ies)|spatial relationships?|worked visuals?|arrows?)\b|"
+    r"\binput[/\-](?:[A-Za-z]+[/\-])?output\b"
 )
 VISUAL_LEDGER_TEXT_SUBSTITUTE = re.compile(
     r"(?i)\b(?:markdown|prose|narrative|explanation|described?|written|table|list|"
@@ -66,6 +67,10 @@ VISUAL_LEDGER_NO_SPATIAL = re.compile(
 VISUAL_LEDGER_EXACT_REPEAT = re.compile(
     r"(?i)\b(?:exact(?: or near-exact)?|near-exact)\b.*"
     r"\b(?:repeat|repetition|duplicate)\b"
+)
+VISUAL_LEDGER_RETAINED_VISUAL = re.compile(
+    r"(?i)\bretained\b.{0,80}(?:\b(?:visual|diagram|figure|image|asset|scene|state|frame)\b|"
+    r"[A-Za-z0-9_.-]+\.(?:png|jpe?g|gif|webp|svg))"
 )
 VISUAL_LEDGER_PROGRESSIVE = re.compile(r"(?i)\bprogressive\b")
 VISUAL_LEDGER_NO_DISTINCT_EARLIER_STATE = re.compile(
@@ -94,6 +99,17 @@ SOURCE_PREVIEW_BLOCK = re.compile(
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 CONTENT_WORD = re.compile(r"\b[\w'-]+\b", re.UNICODE)
 CONTENT_SLIDE_NUMBER = re.compile(r"\d+(?:[ \t]*[-–—][ \t]*\d+)?")
+
+
+def _has_exact_retained_visual_repeat(reason: str) -> bool:
+    """Return whether one sentence identifies an exact retained visual repeat."""
+
+    sentences = re.split(r"[.!?;]+(?:\s+|$)", reason)
+    return any(
+        VISUAL_LEDGER_EXACT_REPEAT.search(sentence)
+        and VISUAL_LEDGER_RETAINED_VISUAL.search(sentence)
+        for sentence in sentences
+    )
 
 
 def _link_target(raw: str) -> str:
@@ -668,7 +684,7 @@ def _validate_visual_ledger(
                     f"Visual ledger omit row {index + 1} cites a rendering or extraction failure; "
                     "keep it as retry and resolve it through the fidelity escalation"
                 )
-            visual_descriptor = " ".join((claim, slide_cell, candidate))
+            visual_descriptor = candidate
             if (
                 VISUAL_LEDGER_HIGH_RISK.search(visual_descriptor)
                 and VISUAL_LEDGER_TEXT_SUBSTITUTE.search(reason)
@@ -679,11 +695,12 @@ def _validate_visual_ledger(
                         "with text without stating why there is no instructional spatial "
                         "relationship"
                     )
-                elif not VISUAL_LEDGER_EXACT_REPEAT.search(reason):
+                elif not _has_exact_retained_visual_repeat(reason):
                     errors.append(
                         f"Visual ledger omit row {index + 1} replaces a non-duplicate "
                         "diagrammatic candidate with text; a no-spatial justification is valid "
-                        "only for an exact or near-exact retained visual repetition"
+                        "only for an exact or near-exact repetition of another retained visual "
+                        "asset; Markdown, prose, tables, equations, and lists do not qualify"
                     )
 
     if summary["rows"] == 0:
