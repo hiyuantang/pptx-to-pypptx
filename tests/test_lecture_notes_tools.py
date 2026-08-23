@@ -1026,6 +1026,72 @@ Concept prose.
             for error in validation["errors"]
         ))
 
+    def test_visual_ledger_rejects_unique_visual_reclassified_after_contrast_failure(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(_lecture_markdown(), encoding="utf-8")
+            ledger = root / "visual-coverage-ledger.md"
+            ledger.write_text(
+                _visual_ledger([
+                    (
+                        "Not a visual candidate",
+                        "omit",
+                        "The learner narrative preserves the unique three-dimensional "
+                        "mapping, while another retained layer asset preserves a related "
+                        "claim. The source illustration has unsupported white foreground "
+                        "on the required white page.",
+                    ),
+                ]),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertTrue(any(
+            "cites a rendering or extraction failure" in error
+            for error in validation["errors"]
+        ))
+        self.assertTrue(any(
+            "admits that a unique instructional visual was replaced" in error
+            for error in validation["errors"]
+        ))
+
+    def test_visual_ledger_checks_claim_when_candidate_is_reclassified_nonvisual(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(_lecture_markdown(), encoding="utf-8")
+            ledger = root / "visual-coverage-ledger.md"
+            ledger.write_text(
+                "# Visual coverage ledger\n\n"
+                "| Teaching claim | Source slide(s) / build family | Candidate visual | "
+                "Disposition | Reason / QA result |\n"
+                "|---|---|---|---|---|\n"
+                "| Transformer depth across sequence, embedding, and stacked layers | 192 | "
+                "Not a visual candidate | omit | The learner narrative preserves the idea. |\n",
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertTrue(any(
+            "replaces a diagrammatic candidate with text" in error
+            for error in validation["errors"]
+        ))
+
     def test_visual_ledger_accepts_exact_retained_diagram_repetition(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
