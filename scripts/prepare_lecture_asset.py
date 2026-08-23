@@ -169,6 +169,13 @@ def main() -> None:
         padding=args.padding,
     )
     prepared, contrast_stats = add_light_background_underlay(prepared)
+    if contrast_stats and not contrast_stats.get("resolved", True):
+        raise RuntimeError(
+            "Unable to protect all source-white foreground on the required white page: "
+            f"{contrast_stats['remaining_light_pixels']} risky pixel(s) remain. Refine the "
+            "PowerPoint shape selection and retry; do not repair the raster with a one-off "
+            "image script."
+        )
     output.parent.mkdir(parents=True, exist_ok=True)
     prepared.save(output, format="PNG")
     print(f"Wrote lecture asset to {output} ({prepared.width}×{prepared.height}px)")
@@ -192,6 +199,12 @@ def main() -> None:
             f"{contrast_stats['source_light_pixels']} unsupported source-white pixel(s); "
             "the exterior remains transparent."
         )
+        if contrast_stats.get("overlay_passes", 0):
+            print(
+                "Protected residual foreground inside a flattened PowerPoint group with "
+                f"{contrast_stats['overlay_passes']} localized contrast-halo pass(es); "
+                "the original source-light pixels remain unchanged."
+            )
     print("Inspect the output visually before linking it from lecture notes.")
 
 

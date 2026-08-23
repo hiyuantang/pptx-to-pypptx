@@ -33,6 +33,25 @@ def inspect_raster(path: Path) -> dict:
         }
 
 
+def _light_neutral_visible_mask(
+    image: Image.Image,
+    *,
+    light_threshold: int = 232,
+    neutral_tolerance: int = 28,
+) -> Image.Image:
+    """Return visible source-light pixels that contrast repair must preserve."""
+
+    rgba = image.convert("RGBA")
+    red, green, blue, alpha = rgba.split()
+    minimum = ImageChops.darker(ImageChops.darker(red, green), blue)
+    maximum = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    chroma = ImageChops.subtract(maximum, minimum)
+    light = minimum.point(lambda value: 255 if value >= light_threshold else 0)
+    neutral = chroma.point(lambda value: 255 if value <= neutral_tolerance else 0)
+    visible = alpha.point(lambda value: 255 if value >= 48 else 0)
+    return ImageChops.multiply(ImageChops.multiply(light, neutral), visible)
+
+
 def _unsupported_light_foreground_mask(
     image: Image.Image,
     *,
@@ -55,10 +74,12 @@ def _unsupported_light_foreground_mask(
     minimum = ImageChops.darker(ImageChops.darker(red, green), blue)
     maximum = ImageChops.lighter(ImageChops.lighter(red, green), blue)
     chroma = ImageChops.subtract(maximum, minimum)
-    light = minimum.point(lambda value: 255 if value >= light_threshold else 0)
-    neutral = chroma.point(lambda value: 255 if value <= neutral_tolerance else 0)
     visible = alpha.point(lambda value: 255 if value >= 48 else 0)
-    candidates = ImageChops.multiply(ImageChops.multiply(light, neutral), visible)
+    candidates = _light_neutral_visible_mask(
+        rgba,
+        light_threshold=light_threshold,
+        neutral_tolerance=neutral_tolerance,
+    )
 
     # A light component is safe when it has dense local backing, a sufficiently
     # dark outline around much of the component, or is a compact fill enclosed
@@ -184,9 +205,10 @@ def _unsupported_light_foreground_mask(
                 and min(side_support) >= 0.20
             )
             shaped_enclosed_fill = (
-                0.45 <= component_density <= 0.90
+                0.25 <= component_density <= 0.90
                 and min(component_width, component_height) >= max(12, support_radius * 3)
                 and boundary_supported_fraction >= 0.70
+                and strong_support_density >= 0.04
             )
             has_support = (
                 support_density >= 0.18
@@ -224,9 +246,13 @@ def add_light_background_underlay(
 ) -> tuple[Image.Image, dict]:
     """Add a tight dark underlay only behind unsupported white foreground.
 
-    The source pixels remain unchanged. The added pixels form a small outline
-    around otherwise unbacked white text or lines, preserving a transparent
-    exterior while making the same asset legible on both white and dark pages.
+    The source-light pixels remain unchanged. The normal path adds pixels only
+    in transparent room behind otherwise unbacked white text or lines. Some
+    PowerPoint groups arrive as flattened opaque pixels, so backing behind the
+    raster cannot reach the foreground; for those residual components, add a
+    compact dark halo in the flattened layer and restore every original
+    source-light pixel exactly. Both paths preserve a transparent exterior and
+    keep the asset legible on white, dark, and checkerboard review pages.
     """
     rgba = image.convert("RGBA")
     radius = max(2, min(6, round(min(rgba.size) / 500)))
@@ -244,6 +270,11 @@ def add_light_background_underlay(
             "underlay_pixels": 0,
             "underlay_fraction": 0.0,
             "radius": radius,
+            "overlay_passes": 0,
+            "overlay_pixels": 0,
+            "remaining_light_pixels": source_pixels,
+            "risk_threshold_pixels": threshold,
+            "resolved": True,
         }
 
     kernel = radius * 2 + 1
@@ -256,6 +287,32 @@ def add_light_background_underlay(
     backing = Image.new("RGBA", rgba.size, (*underlay_color, 0))
     backing.putalpha(underlay_alpha)
     result = Image.alpha_composite(backing, rgba)
+
+    source_light = _light_neutral_visible_mask(rgba)
+    overlay_radius = max(radius * 2, min(12, round(min(rgba.size) / 180)))
+    overlay_kernel = overlay_radius * 2 + 1
+    overlay_passes = 0
+    overlay_pixels = 0
+    remaining = _unsupported_light_foreground_mask(result).histogram()[255]
+    for _ in range(3):
+        if remaining < threshold:
+            break
+        residual = _unsupported_light_foreground_mask(result)
+        halo = residual.filter(ImageFilter.MaxFilter(overlay_kernel))
+        overlay_alpha = ImageChops.multiply(halo, ImageChops.invert(source_light))
+        overlay_pixels += sum(
+            count for value, count in enumerate(overlay_alpha.histogram()) if value
+        )
+        overlay = Image.new("RGBA", rgba.size, (*underlay_color, 0))
+        overlay.putalpha(overlay_alpha)
+        result = Image.alpha_composite(result, overlay)
+        # Never let a fallback halo recolor a source-white glyph, line, arrow,
+        # or intentional fill. Always restore from the original native export,
+        # not from the output of the previous repair pass.
+        result = Image.composite(rgba, result, source_light)
+        overlay_passes += 1
+        remaining = _unsupported_light_foreground_mask(result).histogram()[255]
+
     return result, {
         "applied": True,
         "source_light_pixels": source_pixels,
@@ -263,6 +320,11 @@ def add_light_background_underlay(
         "underlay_fraction": underlay_pixels / total,
         "radius": radius,
         "color": "#" + "".join(f"{channel:02x}" for channel in underlay_color),
+        "overlay_passes": overlay_passes,
+        "overlay_pixels": overlay_pixels,
+        "remaining_light_pixels": remaining,
+        "risk_threshold_pixels": threshold,
+        "resolved": remaining < threshold,
     }
 
 
