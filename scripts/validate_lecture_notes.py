@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from helpers.lecture_assets import inspect_canvas_risk, inspect_raster
+from helpers.lecture_assets import inspect_canvas_risk, inspect_raster, sha256_file
 from helpers.pptx_utils import count_slides, parse_slide_range
 
 
@@ -45,15 +45,22 @@ VISUAL_LEDGER_RENDER_FAILURE = re.compile(
     r"extract(?:ion|ed|ing)?|opaque|transparen(?:cy|t))\b"
 )
 VISUAL_LEDGER_HIGH_RISK = re.compile(
-    r"(?i)\b(?:diagram|pipeline|architecture|flow|process|progressive|"
+    r"(?i)\b(?:diagrams?|pipelines?|architectures?|flows?|process(?:es)?|progressive|"
     r"before[/-]after|before-and-after|workflow|state|model output|annotated|"
-    r"task head|head pipeline)\b"
+    r"task heads?|head pipelines?)\b"
 )
 VISUAL_LEDGER_TEXT_SUBSTITUTE = re.compile(
-    r"(?i)\b(?:markdown|prose|table|list|equation|math|text)\b"
+    r"(?i)\b(?:markdown|prose|table|list|equation|math|text|inline)\b"
 )
 VISUAL_LEDGER_NO_SPATIAL = re.compile(
     r"(?i)\bno instructional spatial relationship\b"
+)
+VISUAL_LEDGER_EXACT_REPEAT = re.compile(
+    r"(?i)\b(?:exact(?: or near-exact)?|near-exact)\b.*"
+    r"\b(?:repeat|repetition|duplicate)\b"
+)
+IMAGE_BACKGROUND_STYLE = re.compile(
+    r"(?i)(?:^|;)\s*background(?:-color|-image)?\s*:"
 )
 SOURCE_SLIDE_MARKER = re.compile(
     r"(?i)<!--[ \t]*lecture-source-slide[ \t]*:[ \t]*(\d+)[ \t]*-->"
@@ -85,12 +92,7 @@ def _image_references(text: str) -> tuple[list[tuple[str, str]], list[str]]:
     errors: list[str] = []
     for tag_match in HTML_IMAGE_TAG.finditer(text):
         tag = tag_match.group(0)
-        attributes: dict[str, str] = {}
-        for attribute in HTML_ATTRIBUTE.finditer(tag):
-            value = attribute.group("double")
-            if value is None:
-                value = attribute.group("single")
-            attributes[attribute.group("name").lower()] = html.unescape(value)
+        attributes = _html_attributes(tag)
         source = attributes.get("src")
         if source is None:
             errors.append("Raw HTML image is missing a quoted src attribute")
@@ -99,6 +101,31 @@ def _image_references(text: str) -> tuple[list[tuple[str, str]], list[str]]:
             errors.append(f"Raw HTML image is missing an alt attribute: {source}")
         references.append((attributes.get("alt", ""), source.strip()))
     return references, errors
+
+
+def _html_attributes(tag: str) -> dict[str, str]:
+    attributes: dict[str, str] = {}
+    for attribute in HTML_ATTRIBUTE.finditer(tag):
+        value = attribute.group("double")
+        if value is None:
+            value = attribute.group("single")
+        attributes[attribute.group("name").lower()] = html.unescape(value)
+    return attributes
+
+
+def _validate_image_styles(text: str) -> list[str]:
+    errors: list[str] = []
+    for tag_match in HTML_IMAGE_TAG.finditer(text):
+        attributes = _html_attributes(tag_match.group(0))
+        style = attributes.get("style", "")
+        if IMAGE_BACKGROUND_STYLE.search(style):
+            source = attributes.get("src", "(missing src)")
+            errors.append(
+                "Image CSS must not paint a rectangular background behind a transparent "
+                f"visual: {source}; preserve contrast inside the asset with source-native "
+                "backing shapes or a tightly localized underlay"
+            )
+    return errors
 
 
 def _plain_heading_title(value: str) -> str:
@@ -576,12 +603,19 @@ def _validate_visual_ledger(
             if (
                 VISUAL_LEDGER_HIGH_RISK.search(candidate)
                 and VISUAL_LEDGER_TEXT_SUBSTITUTE.search(reason)
-                and not VISUAL_LEDGER_NO_SPATIAL.search(reason)
             ):
-                errors.append(
-                    f"Visual ledger omit row {index + 1} replaces a diagrammatic candidate with "
-                    "text without stating why there is no instructional spatial relationship"
-                )
+                if not VISUAL_LEDGER_NO_SPATIAL.search(reason):
+                    errors.append(
+                        f"Visual ledger omit row {index + 1} replaces a diagrammatic candidate "
+                        "with text without stating why there is no instructional spatial "
+                        "relationship"
+                    )
+                elif not VISUAL_LEDGER_EXACT_REPEAT.search(reason):
+                    errors.append(
+                        f"Visual ledger omit row {index + 1} replaces a non-duplicate "
+                        "diagrammatic candidate with text; a no-spatial justification is valid "
+                        "only for an exact or near-exact retained visual repetition"
+                    )
 
     if summary["rows"] == 0:
         errors.append("Visual coverage ledger contains no candidate rows")
@@ -592,6 +626,19 @@ def _validate_visual_ledger(
     for asset in sorted(linked_assets - kept_assets):
         errors.append(f"Linked Markdown asset has no visual ledger keep row: {asset}")
     return errors, warnings, summary
+
+
+def _file_evidence(path: Path | None, *, include_text: bool = False) -> dict | None:
+    if path is None:
+        return None
+    path = Path(path)
+    evidence = {"path": str(path), "exists": path.exists()}
+    if not path.exists() or not path.is_file():
+        return evidence
+    evidence["sha256"] = sha256_file(path)
+    if include_text:
+        evidence["text"] = path.read_text(encoding="utf-8")
+    return evidence
 
 
 def validate_lecture_notes(
@@ -665,6 +712,7 @@ def validate_lecture_notes(
         errors.append("Slide-by-slide source structure remains; organize the final notes by concept")
     image_references, image_reference_errors = _image_references(prose)
     errors.extend(image_reference_errors)
+    errors.extend(_validate_image_styles(prose))
     if not image_references:
         warnings.append("No lecture-note image links found")
 
@@ -752,10 +800,21 @@ def validate_lecture_notes(
     for path in sorted(canvas_files):
         relative_path = path.relative_to(assets_root).as_posix()
         if strict_transparency:
-            if relative_path in allowed_canvas_paths or relative_path in allowed_opaque_paths:
+            canvas_info = canvas_details[relative_path]
+            if canvas_info.get("strong_canvas") and relative_path not in allowed_opaque_paths:
+                if relative_path in allowed_canvas_paths:
+                    allowed_canvas_used.add(relative_path)
+                errors.append(
+                    "Raster strongly retains a flat slide canvas and cannot use "
+                    f"--allow-canvas: {relative_path} (canvas score "
+                    f"{canvas_info['canvas_score']:.1%}, flat area "
+                    f"{canvas_info['largest_flat_area_fraction']:.1%}, clear pixels "
+                    f"{canvas_info['clear_fraction']:.1%}); remove the canvas from the asset"
+                )
+            elif relative_path in allowed_canvas_paths or relative_path in allowed_opaque_paths:
                 allowed_canvas_used.add(relative_path)
             else:
-                score = canvas_details[relative_path]["canvas_score"]
+                score = canvas_info["canvas_score"]
                 errors.append(
                     "Raster appears to retain a slide-sized opaque canvas: "
                     f"{relative_path} (canvas score {score:.1%}; transparent padding around "
@@ -818,7 +877,21 @@ def validate_lecture_notes(
             "visual_ledger_retry": visual_ledger_summary["retry"],
             **source_summary,
         },
-        "details": {"canvas_checks": canvas_details},
+        "details": {
+            "canvas_checks": canvas_details,
+            "inputs": {
+                "source_pptx": _file_evidence(source_pptx),
+                "source_notes": _file_evidence(source_notes_path),
+                "content_ledger": _file_evidence(
+                    content_ledger_path,
+                    include_text=True,
+                ),
+                "visual_ledger": _file_evidence(
+                    visual_ledger_path,
+                    include_text=True,
+                ),
+            },
+        },
     }
 
 

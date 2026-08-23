@@ -194,14 +194,14 @@ Apply these rules:
 - `keep` means the visual contributes a relationship or concrete example that prose alone does not communicate as efficiently. Record its semantic filename and intended Markdown placement after extraction.
 - `omit` requires a specific reason such as decorative, quiz-only, ordinary text moved into prose, exact duplicate, or genuinely redundant spatial content. “There are already enough images” is never a reason.
 - `retry` means the visual is instructionally useful but the first extraction is clipped, illegible, opaque when it should be transparent, or otherwise unfaithful. It remains unresolved until repaired or changed to a justified `omit` after reasonable extraction attempts.
-- For a diagram, pipeline, architecture, process, progressive state, before/after comparison, task head, or model output represented in text, an `omit` reason must state `no instructional spatial relationship` and explain why. Merely saying prose, a list, or a table contains its labels is not enough.
+- For a diagram, pipeline, architecture, process, progressive state, before/after comparison, task head, or model output represented in text, an `omit` reason must state `no instructional spatial relationship`, explain why, and identify the exact or near-exact retained visual repetition. A distinct source diagram or case cannot be replaced by prose, a list, a table, or a later summary visual.
 - Rendering or extraction failure is never an `omit` reason. Resolve it through the fidelity escalation, or leave the row as `retry` and report the delivery blocker.
 - A prose sentence that merely names the boxes in a pipeline or the stages in a model does not automatically make the source diagram redundant. Preserve a useful visual when the ordering, connection, grouping, direction, highlighting, or label attachment is part of the lesson.
 - A screenshot, photograph, chart, or model output discussed as evidence is not decorative merely because its general topic can be described in prose. Keep the concrete source example when the lecture asks the learner to inspect it.
 - When a build family contains different inputs, predictions, errors, corrections, or before/after results, treat those states as separate candidates rather than as progressive duplicates.
 - A low or high asset count is not evidence of quality. Completeness comes from reviewing all claims and build families, while selectivity comes from the recorded dispositions.
 
-Do not finalize while a ledger row remains `retry`. Keep the ledger in scratch space for final review and delete neither its omission reasons nor its opaque-asset justifications until delivery is accepted.
+Do not finalize while a ledger row remains `retry`. Keep the ledger in scratch space for final review and delete neither it nor the validator report until delivery is accepted. The JSON report embeds the exact content and visual ledgers with hashes so a reviewer can audit every disposition.
 
 ## Extract and prepare assets
 
@@ -313,7 +313,7 @@ Do not default every image to `width: 100%`. Preserve how large the selected obj
      style="display: block; width: 63.50%; max-width: 100%; height: auto; margin: 1.6rem auto;" />
 ```
 
-The percentage comes from the source, not visual guesswork. `max-width: 100%` allows narrow screens to shrink the image without enlarging it beyond its intended page footprint. If the source object itself was too small to read, make a tighter faithful extraction; do not solve blur by arbitrarily scaling a loose crop.
+The percentage comes from the source, not visual guesswork. `max-width: 100%` allows narrow screens to shrink the image without enlarging it beyond its intended page footprint. Do not put `background` or `background-color` on the `<img>` tag: that recreates a rectangular canvas in Markdown and HTML. Preserve required contrast inside the asset with source-native backing shapes or a tightly localized source-derived underlay. If the source object itself was too small to read, make a tighter faithful extraction; do not solve blur by arbitrarily scaling a loose crop.
 
 True alpha is required for diagrams assembled from native shapes, arrows, labels, and callouts. A fully opaque canvas around a native-shape selection is an extraction failure: retry the shape selection or matte render rather than accepting a black, white, or slide-colored rectangle. Inspect edge antialiasing and all labels on both light and dark backgrounds.
 
@@ -392,4 +392,4 @@ uv run python <pptx-to-pypptx-dir>/scripts/validate_lecture_notes.py \
   --allow-opaque source-photograph.jpg
 ```
 
-The validator rejects incomplete note extraction, uncovered source slides, material narrative loss, temporary previews, unresolved retries, rendering failures recorded as omissions, diagrammatic text substitutions without spatial justification, retained slide canvases, and disagreement between retained assets and Markdown links. Resolve every error, review every warning in the JSON report, and include the exact validator output when handing off. `--allow-canvas` is reserved for a tightly cropped intrinsic panel that the detector intentionally flags; stale allowlist entries fail. If the only remaining warning is that the document has no image links, the coverage ledger must demonstrate that the source lecture truly has no instructionally useful visual.
+The validator rejects incomplete note extraction, uncovered source slides, material narrative loss, temporary previews, unresolved retries, rendering failures recorded as omissions, non-duplicate diagrams replaced by text, CSS image backings, retained slide canvases, and disagreement between retained assets and Markdown links. Resolve every error, review every warning in the JSON report, and include the exact validator output when handing off. `--allow-canvas` is reserved for a tightly cropped intrinsic panel with a borderline detector result; a strong flat-canvas signal cannot be allowlisted, and stale entries fail. If the only remaining warning is that the document has no image links, the coverage ledger must demonstrate that the source lecture truly has no instructionally useful visual.
