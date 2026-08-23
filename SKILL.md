@@ -31,7 +31,7 @@ Replace `<pptx-to-pypptx-dir>` below with the directory that contains this `SKIL
 - Python with `uv`.
 - These packages in the **project-root** environment (add to `pyproject.toml`/`requirements.txt`, then `uv sync` from the project root):
   - `python-pptx>=1.0.0`, `cairosvg>=2.0`, `pillow>=10.0`, `pillow-heif>=1.0`
-- Microsoft PowerPoint on macOS, Swift, and Poppler (`pdftocairo`) for lecture-note object exports. LibreOffice is not a lecture-note renderer.
+- Microsoft PowerPoint on macOS, Swift, and Poppler (`pdftocairo`) for lecture-note object exports.
 
 ## Project layout this skill produces
 
@@ -71,7 +71,7 @@ my-deck/
 | `autosync.py` | **Run this first** on any deck task to fold in PowerPoint edits (see **Auto-sync** below). Detects whether `out/<name>.pptx` changed since the last build/sync and, if a human edited it, regenerates the affected `slides/*.py`. Deck→code only (never rebuilds), mechanical (no TODO review), auto-detects changed slides, and never errors out — a cheap no-op when nothing changed. |
 | `generate_slides.py` | Fully overwrite selected `slides/sNN_*.py` from the target. `--slides` is required (`4` \| `2-5` \| `3,7,9`); there is no `all`. |
 | `sync_slide_numbers.py` | Reserve slots (`--add`) or close gaps (`--delete`) by renaming `slides/s*.py`. Run **before** `generate_slides.py`; only renames/deletes files. Add `--apply` to act (default is a dry run). |
-| `extract_slide.py` | Dump a slide's shape IDs, names, hierarchy, position, size, text, fill, font, z-order, and `[HIDDEN]` state, plus any **PowerPoint comments**. `--verbose` for detail, `--screenshot` for a PNG, `--json` for machine output. Accepts `all`. |
+| `extract_slide.py` | Dump a slide's shape IDs, names, hierarchy, position, size, text, fill, font, z-order, and `[HIDDEN]` state, plus any **PowerPoint comments**. Use `--verbose` for detail and `--json` for machine output. Accepts `all`. |
 | `extract_notes.py` | Export slide-numbered speaker notes directly from a `.pptx` (`--target`) or generated `slides/*.py` (`--project-dir`). Review the corresponding source slides in Microsoft PowerPoint. |
 | `extract_lecture_assets.py` | Extract Markdown-compatible embedded visual candidates from selected slides without flattening existing transparency. Deduplicate them and write a provenance manifest with slide usage, transforms, exact repeats, composite render candidates, and unresolved media. |
 | `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster or selected native objects (`--shape-ids`). Shape selection keeps only the requested diagram/arrows/text/callouts and copies that exact group through Microsoft PowerPoint into a trimmed transparent render. |
@@ -151,16 +151,11 @@ uv run python <pptx-to-pypptx-dir>/scripts/add_comment.py \
 
 Lecture notes are a first-class derivative of the deck, not slide-by-slide speaker-note extraction. Read and follow [`references/LECTURE_NOTES.md`](./references/LECTURE_NOTES.md) in full. It defines how to:
 
-- produce a stand-alone lecture replacement rather than a summary, preserving the speaker notes' teaching sequence, explanations, reasoning, examples, caveats, and conclusions while shifting from lecturer-centered speech to semi-formal, concept-centered prose;
-- complete a source-to-notes content audit and treat a material unexplained narrative word-count gap as a review trigger rather than dismissing it as headings or compression;
-- organize one coherent Markdown document by concepts rather than slide numbers, with a clickable nested Table of Contents after the opening paragraph;
-- use temporary slide-numbered previews only to edit and verify the prose, then select diagrams or images from the prose's actual teaching needs rather than from every slide;
-- use Markdown for prose, real lists/tables, code, and math, while retaining source PowerPoint visuals for photographs, screenshots, charts, timelines, architectures, pipelines, arrows, spatial relationships, model outputs, and annotated states;
-- complete and validate a scratch visual-coverage ledger that accounts for every substantive visual teaching claim and multi-slide build family, retaining the final complete state plus every distinct case, result, contrast, or referenced intermediate state;
-- extract the actual PowerPoint objects instead of redrawing diagrams in HTML or another graphics system, and render every lecture-note selection through Microsoft PowerPoint rather than a substitute application;
-- require true exterior alpha for native-shape diagrams, preserve meaningful intrinsic panel backgrounds, verify exposed labels on light and dark pages, and keep each image at its source-relative PowerPoint width;
-- optionally generate a standalone HTML companion with byte-embedded final assets while keeping Markdown canonical; and
-- remove source-slide markers before delivery and verify content coverage, notation, visual fidelity, transparency, sizing, every relative asset link, and requested HTML portability.
+- preserve all teaching content instead of summarizing it;
+- inspect the actual slides in Microsoft PowerPoint and retain every useful visual relationship through exact object selection;
+- use Markdown for prose, lists, tables, code, and math;
+- preserve transparent backgrounds and source-relative image sizes; and
+- deliver validated Markdown plus byte-embedded standalone HTML when requested.
 
 Do not edit, scaffold, or rebuild the deck merely to create lecture notes. If a generated project is the source, run `autosync.py` first, then work directly from its current output. Use the deterministic source-extraction and validation scripts defined in the reference workflow; reserve agent judgment for prose transformation and teaching-purpose visual selection.
 
@@ -240,7 +235,7 @@ Canonical round-trip:
    ```
 5. **Build again** to verify.
 
-Use `extract_slide.py` (text, `--screenshot`, or `--json`) whenever you need the facts about a slide — positions, sizes, text, fills. Work in small batches: **3–5 slides at a time**, or **one at a time** for complex diagram slides.
+Use `extract_slide.py` (text or `--json`) whenever you need the facts about a slide — positions, sizes, text, fills. Work in small batches: **3–5 slides at a time**, or **one at a time** for complex diagram slides.
 
 ### Annotating your own changes (leave a comment)
 

@@ -66,7 +66,7 @@ def load_source_image(
         )
         with Image.open(rendered) as image:
             result = image.convert("RGBA")
-        selection_info["renderer"] = "Microsoft PowerPoint native PDF clipboard"
+        selection_info["renderer"] = "Microsoft PowerPoint native clipboard"
     return result, selection_info
 
 
@@ -184,7 +184,7 @@ def main() -> None:
             )
         )
         print(f"Isolated slide {selection_info['slide']} shape(s): {selected}")
-        print("Rendered the exact selection through Microsoft PowerPoint's native PDF clipboard.")
+        print("Rendered the exact selection through Microsoft PowerPoint's native clipboard.")
     if stats:
         print(
             f"Removed {stats['removed_fraction']:.1%} edge-connected background "

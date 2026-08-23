@@ -18,7 +18,6 @@ from extract_notes import generate_target_markdown
 from extract_slide import extract_slide
 from finalize_lecture_notes import finalize_markdown
 from helpers.lecture_assets import (
-    recover_alpha_from_mattes,
     remove_edge_background,
     trim_transparent,
 )
@@ -458,24 +457,6 @@ Concept prose.
         self.assertEqual(result.size, (5, 5))
         self.assertEqual(result.getpixel((2, 2)), (20, 40, 60, 128))
 
-    def test_two_matte_recovery_preserves_antialiased_color_and_alpha(self):
-        source = Image.new("RGBA", (3, 1), (0, 0, 0, 0))
-        source.putpixel((1, 0), (60, 180, 120, 128))
-        source.putpixel((2, 0), (10, 20, 30, 255))
-        dark = Image.new("RGBA", source.size, (0, 0, 0, 255))
-        light = Image.new("RGBA", source.size, (255, 255, 255, 255))
-        dark.alpha_composite(source)
-        light.alpha_composite(source)
-
-        recovered = recover_alpha_from_mattes(dark, light)
-
-        self.assertEqual(recovered.getpixel((0, 0))[3], 0)
-        semitransparent = recovered.getpixel((1, 0))
-        self.assertTrue(all(abs(actual - expected) <= 2 for actual, expected in zip(
-            semitransparent, (60, 180, 120, 128)
-        )))
-        self.assertEqual(recovered.getpixel((2, 0)), (10, 20, 30, 255))
-
     def test_prepare_and_validate_transparent_asset(self):
         image = Image.new("RGBA", (9, 9), (255, 255, 255, 255))
         image.putpixel((4, 4), (0, 0, 0, 255))
@@ -616,7 +597,7 @@ Concept prose.
                     (
                         "Task-head pipeline",
                         "omit",
-                        "LibreOffice wrapped its labels, so a Markdown table replaces it.",
+                        "A renderer wrapped its labels, so a Markdown table replaces it.",
                     ),
                 ]),
                 encoding="utf-8",

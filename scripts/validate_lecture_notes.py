@@ -40,7 +40,7 @@ VISUAL_LEDGER_MEDIA = re.compile(
     r"(?i)(?<![-A-Za-z0-9_.])([A-Za-z0-9][A-Za-z0-9_.-]*\.(?:png|jpe?g|gif|webp|svg))"
 )
 VISUAL_LEDGER_RENDER_FAILURE = re.compile(
-    r"(?i)\b(?:libreoffice|powerpoint|render(?:er|ing|ed)?|font substitution|"
+    r"(?i)\b(?:powerpoint|render(?:er|ing|ed)?|font substitution|"
     r"wrapp?(?:ed|ing|s)?|clipp?(?:ed|ing)?|blank|illegible|layout|geometry|"
     r"extract(?:ion|ed|ing)?|opaque|transparen(?:cy|t))\b"
 )

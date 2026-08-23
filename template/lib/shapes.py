@@ -1983,7 +1983,7 @@ def connect_shapes(conn, begin=None, end=None) -> None:
     Unlike python-pptx's ``begin_connect``/``end_connect``, this does *not*
     reposition the connector — it keeps the connector's already-correct baked
     geometry and only records the connection sites, so a viewer that reroutes
-    connected connectors (PowerPoint, LibreOffice) reproduces the original
+    connected connectors in presentation software reproduces the original
     bend exactly.
 
     Args:
