@@ -517,6 +517,61 @@ Concept prose.
             self.assertTrue(stats["applied"])
             self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
 
+    def test_light_page_underlay_repairs_flattened_opaque_group(self):
+        image = Image.new("RGBA", (320, 180), (0, 0, 0, 0))
+        drawing = ImageDraw.Draw(image)
+        drawing.rectangle((30, 24, 289, 155), fill=(230, 230, 230, 255))
+        drawing.rectangle((72, 68, 247, 75), fill=(255, 255, 255, 255))
+        drawing.rectangle((156, 48, 163, 123), fill=(255, 255, 255, 255))
+        source_horizontal = image.getpixel((100, 71))
+        source_vertical = image.getpixel((159, 100))
+        source_panel = image.getpixel((40, 40))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            before = Path(tmpdir) / "flattened-before.png"
+            after = Path(tmpdir) / "flattened-after.png"
+            image.save(before)
+            self.assertTrue(inspect_light_background_risk(before)["likely_unreadable_on_white"])
+
+            repaired, stats = add_light_background_underlay(image)
+            repaired.save(after)
+
+            self.assertTrue(stats["applied"])
+            self.assertGreaterEqual(stats["overlay_passes"], 1)
+            self.assertTrue(stats["resolved"])
+            self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
+            self.assertEqual(repaired.getpixel((100, 71)), source_horizontal)
+            self.assertEqual(repaired.getpixel((159, 100)), source_vertical)
+            self.assertEqual(repaired.getpixel((40, 40)), source_panel)
+            self.assertEqual(repaired.getpixel((0, 0))[3], 0)
+
+    def test_light_page_detector_accepts_outlined_white_arrow_fill(self):
+        image = Image.new("RGBA", (360, 140), (0, 0, 0, 0))
+        drawing = ImageDraw.Draw(image)
+        drawing.polygon(
+            [
+                (24, 52),
+                (238, 52),
+                (238, 24),
+                (336, 70),
+                (238, 116),
+                (238, 88),
+                (24, 88),
+            ],
+            fill=(255, 255, 255, 255),
+            outline=(40, 40, 40, 255),
+            width=5,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "outlined-arrow.png"
+            image.save(path)
+            self.assertFalse(inspect_light_background_risk(path)["likely_unreadable_on_white"])
+
+        repaired, stats = add_light_background_underlay(image)
+        self.assertFalse(stats["applied"])
+        self.assertEqual(repaired.tobytes(), image.tobytes())
+
     def test_light_page_detector_accepts_compact_white_fill_inside_color(self):
         image = Image.new("RGBA", (96, 64), (0, 0, 0, 0))
         drawing = ImageDraw.Draw(image)
