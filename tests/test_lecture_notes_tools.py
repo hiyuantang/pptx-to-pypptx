@@ -633,6 +633,76 @@ Concept prose.
 
         self.assertEqual(validation["errors"], [])
 
+    def test_visual_ledger_requires_claim_and_source_slide_columns(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                encoding="utf-8",
+            )
+            ledger = root / "visual-ledger.md"
+            ledger.write_text(
+                "| Candidate visual | Disposition | Reason / QA result |\n"
+                "|---|---|---|\n"
+                "| Architecture | keep | Final `concept.png`; QA passed. |\n",
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertTrue(any(
+            "must contain Teaching claim, Source slide(s)" in error
+            for error in validation["errors"]
+        ))
+
+    def test_visual_ledger_rejects_source_slide_gaps(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                encoding="utf-8",
+            )
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 3)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(_source_notes(3, 2), encoding="utf-8")
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(_content_ledger(3), encoding="utf-8")
+            visual_ledger = root / "visual-ledger.md"
+            visual_ledger.write_text(
+                _visual_ledger([
+                    ("Architecture diagram", "keep", "Final asset `concept.png`; QA passed."),
+                ]),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=visual_ledger,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertTrue(any(
+            "Visual coverage ledger does not account for source slide(s): 3" in error
+            for error in validation["errors"]
+        ))
+        self.assertEqual(validation["summary"]["visual_ledger_covered_slides"], 2)
+
     def test_visual_ledger_rejects_renderer_failure_as_omit(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -735,6 +805,41 @@ Concept prose.
 
         self.assertTrue(any(
             "replaces a non-duplicate diagrammatic candidate with text" in error
+            for error in validation["errors"]
+        ))
+
+    def test_visual_ledger_rejects_scene_or_analogy_replaced_by_narrative(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                encoding="utf-8",
+            )
+            ledger = root / "visual-ledger.md"
+            ledger.write_text(
+                _visual_ledger([
+                    ("Architecture diagram", "keep", "Final asset `concept.png`; QA passed."),
+                    (
+                        "Coreference scene and database analogy",
+                        "omit",
+                        "The same idea is fully explained in the narrative.",
+                    ),
+                ]),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertTrue(any(
+            "replaces a diagrammatic candidate with text" in error
             for error in validation["errors"]
         ))
 

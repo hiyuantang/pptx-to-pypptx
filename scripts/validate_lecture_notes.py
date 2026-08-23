@@ -52,10 +52,13 @@ VISUAL_LEDGER_RENDER_FAILURE = re.compile(
 VISUAL_LEDGER_HIGH_RISK = re.compile(
     r"(?i)\b(?:diagrams?|pipelines?|architectures?|flows?|process(?:es)?|progressive|"
     r"before[/-]after|before-and-after|workflow|state|model output|annotated|"
-    r"task heads?|head pipelines?)\b"
+    r"task heads?|head pipelines?|scenes?|analog(?:y|ies)|illustrations?|cartoons?|"
+    r"photographs?|photos?|screenshots?|charts?|timelines?|plots?|graphs?|maps?|"
+    r"geometr(?:y|ies)|spatial relationships?|worked visuals?)\b"
 )
 VISUAL_LEDGER_TEXT_SUBSTITUTE = re.compile(
-    r"(?i)\b(?:markdown|prose|table|list|equation|math|text|inline)\b"
+    r"(?i)\b(?:markdown|prose|narrative|explanation|described?|written|table|list|"
+    r"equation|math|text|inline)\b"
 )
 VISUAL_LEDGER_NO_SPATIAL = re.compile(
     r"(?i)\bno instructional spatial relationship\b"
@@ -538,10 +541,17 @@ def _validate_visual_ledger(
     visual_ledger_path: Path,
     *,
     linked_files: set[Path],
+    expected_slides: set[int] | None = None,
 ) -> tuple[list[str], list[str], dict[str, int]]:
     errors: list[str] = []
     warnings: list[str] = []
-    summary = {"rows": 0, "kept": 0, "omitted": 0, "retry": 0}
+    summary = {
+        "rows": 0,
+        "kept": 0,
+        "omitted": 0,
+        "retry": 0,
+        "covered_slides": 0,
+    }
     visual_ledger_path = Path(visual_ledger_path)
     if not visual_ledger_path.exists():
         return [f"Visual coverage ledger not found: {visual_ledger_path}"], warnings, summary
@@ -550,6 +560,8 @@ def _validate_visual_ledger(
     header_index, columns = _find_ledger_header(
         lines,
         {
+            "claim": ("teaching claim", "prose section", "concept"),
+            "slides": ("source slide", "build family", "source family"),
             "candidate": ("candidate", "visual content"),
             "disposition": ("disposition", "decision"),
             "reason": ("reason",),
@@ -557,11 +569,12 @@ def _validate_visual_ledger(
     )
     if header_index is None:
         return [
-            "Visual coverage ledger must contain Candidate visual, Disposition, "
-            "and Reason / QA result columns"
+            "Visual coverage ledger must contain Teaching claim, Source slide(s) / "
+            "build family, Candidate visual, Disposition, and Reason / QA result columns"
         ], warnings, summary
 
     kept_assets: set[str] = set()
+    covered_slides: set[int] = set()
     started = False
     for index in range(header_index + 1, len(lines)):
         cells = _split_visual_ledger_row(lines[index])
@@ -576,10 +589,26 @@ def _validate_visual_ledger(
             errors.append(f"Visual ledger row {index + 1} has too few columns")
             continue
 
-        candidate = cells[columns["candidate"]]
+        claim = cells[columns["claim"]].strip()
+        slide_cell = cells[columns["slides"]].strip()
+        candidate = cells[columns["candidate"]].strip()
         disposition = cells[columns["disposition"]].strip(" `").lower()
-        reason = cells[columns["reason"]]
+        reason = cells[columns["reason"]].strip()
         summary["rows"] += 1
+        if not claim:
+            errors.append(f"Visual ledger row {index + 1} has no teaching claim")
+        try:
+            row_slides = _parse_slide_set(slide_cell)
+        except ValueError as exc:
+            errors.append(f"Visual ledger row {index + 1} has {exc}")
+            row_slides = set()
+        if not row_slides:
+            errors.append(f"Visual ledger row {index + 1} has no source slides")
+        covered_slides.update(row_slides)
+        if not candidate:
+            errors.append(f"Visual ledger row {index + 1} has no candidate visual")
+        if not reason:
+            errors.append(f"Visual ledger row {index + 1} has no reason or QA result")
         if disposition not in {"keep", "omit", "retry"}:
             errors.append(
                 f"Visual ledger row {index + 1} has invalid disposition: {disposition or '(blank)'}"
@@ -624,6 +653,23 @@ def _validate_visual_ledger(
 
     if summary["rows"] == 0:
         errors.append("Visual coverage ledger contains no candidate rows")
+
+    if expected_slides is None:
+        summary["covered_slides"] = len(covered_slides)
+    else:
+        summary["covered_slides"] = len(covered_slides & expected_slides)
+        missing = sorted(expected_slides - covered_slides)
+        extra = sorted(covered_slides - expected_slides)
+        if missing:
+            errors.append(
+                "Visual coverage ledger does not account for source slide(s): "
+                + ", ".join(map(str, missing))
+            )
+        if extra:
+            errors.append(
+                "Visual coverage ledger references out-of-range slide(s): "
+                + ", ".join(map(str, extra))
+            )
 
     linked_assets = {path.name for path in linked_files}
     for asset in sorted(kept_assets - linked_assets):
@@ -670,7 +716,13 @@ def validate_lecture_notes(
     canvas_details: dict[str, dict] = {}
     light_background_files: set[Path] = set()
     light_background_details: dict[str, dict] = {}
-    visual_ledger_summary = {"rows": 0, "kept": 0, "omitted": 0, "retry": 0}
+    visual_ledger_summary = {
+        "rows": 0,
+        "kept": 0,
+        "omitted": 0,
+        "retry": 0,
+        "covered_slides": 0,
+    }
     source_summary = {
         "source_slides": 0,
         "source_selected_slides": 0,
@@ -862,14 +914,6 @@ def validate_lecture_notes(
         else:
             warnings.append(message)
 
-    if visual_ledger_path is not None:
-        ledger_errors, ledger_warnings, visual_ledger_summary = _validate_visual_ledger(
-            visual_ledger_path,
-            linked_files=linked_files,
-        )
-        errors.extend(ledger_errors)
-        warnings.extend(ledger_warnings)
-
     source_inputs = (source_pptx, source_notes_path, content_ledger_path)
     if any(value is not None for value in source_inputs):
         if not all(value is not None for value in source_inputs):
@@ -889,6 +933,26 @@ def validate_lecture_notes(
             errors.extend(source_errors)
             warnings.extend(source_warnings)
 
+    expected_visual_slides: set[int] | None = None
+    if source_summary["source_slides"]:
+        try:
+            expected_visual_slides = set(parse_slide_range(
+                source_slides_spec,
+                source_summary["source_slides"],
+            ))
+        except ValueError:
+            # Source completeness validation already reports the invalid selection.
+            pass
+
+    if visual_ledger_path is not None:
+        ledger_errors, ledger_warnings, visual_ledger_summary = _validate_visual_ledger(
+            visual_ledger_path,
+            linked_files=linked_files,
+            expected_slides=expected_visual_slides,
+        )
+        errors.extend(ledger_errors)
+        warnings.extend(ledger_warnings)
+
     return {
         "errors": errors,
         "warnings": warnings,
@@ -906,6 +970,7 @@ def validate_lecture_notes(
             "visual_ledger_kept": visual_ledger_summary["kept"],
             "visual_ledger_omitted": visual_ledger_summary["omitted"],
             "visual_ledger_retry": visual_ledger_summary["retry"],
+            "visual_ledger_covered_slides": visual_ledger_summary["covered_slides"],
             **source_summary,
         },
         "details": {
@@ -1036,7 +1101,8 @@ def main() -> None:
             f"{summary['visual_ledger_rows']} visual-ledger row(s) "
             f"({summary['visual_ledger_kept']} keep, "
             f"{summary['visual_ledger_omitted']} omit, "
-            f"{summary['visual_ledger_retry']} retry), "
+            f"{summary['visual_ledger_retry']} retry) covering "
+            f"{summary['visual_ledger_covered_slides']} source slide(s), "
             f"{summary['source_note_slides']}/{summary['source_selected_slides']} "
             f"source-note slide(s) selected from a {summary['source_slides']}-slide deck, "
             f"{summary['content_ledger_covered_slides']}/{summary['source_selected_slides']} "
