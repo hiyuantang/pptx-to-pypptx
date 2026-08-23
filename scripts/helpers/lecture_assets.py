@@ -160,6 +160,19 @@ def inspect_canvas_risk(path: Path) -> dict:
         ),
     )
     clear_fraction = sum(alpha == 0 for _, _, _, alpha in pixels) / total
+    largest_flat_area = max(
+        black["area_fraction"],
+        white["area_fraction"],
+        max(
+            (component["area_fraction"] for component in flat_components),
+            default=0.0,
+        ),
+    )
+    strong_canvas = (
+        canvas_score >= 0.80
+        and largest_flat_area >= 0.25
+        and clear_fraction <= 0.15
+    )
     return {
         "sample_width": width,
         "sample_height": height,
@@ -167,10 +180,12 @@ def inspect_canvas_risk(path: Path) -> dict:
         "alpha_max": alpha_max,
         "clear_fraction": clear_fraction,
         "canvas_score": canvas_score,
+        "largest_flat_area_fraction": largest_flat_area,
         "largest_black_component": black,
         "largest_white_component": white,
         "dominant_flat_components": flat_components,
         "likely_canvas": canvas_score >= 0.45 or (alpha_min == 255 and alpha_max == 255),
+        "strong_canvas": strong_canvas,
     }
 
 
