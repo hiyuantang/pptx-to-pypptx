@@ -74,7 +74,7 @@ my-deck/
 | `extract_slide.py` | Dump a slide's shape IDs, names, hierarchy, position, size, text, fill, font, z-order, and `[HIDDEN]` state, plus any **PowerPoint comments**. Use `--verbose` for detail and `--json` for machine output. Accepts `all`. |
 | `extract_notes.py` | Export slide-numbered speaker notes directly from a `.pptx` (`--target`) or generated `slides/*.py` (`--project-dir`). Review the corresponding source slides in Microsoft PowerPoint. |
 | `extract_lecture_assets.py` | Extract Markdown-compatible embedded visual candidates from selected slides without flattening existing transparency. Deduplicate them and write a provenance manifest with slide usage, transforms, exact repeats, composite render candidates, and unresolved media. |
-| `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster or selected native objects (`--shape-ids`). Shape selection keeps only the requested diagram/arrows/text/callouts, copies that exact group through Microsoft PowerPoint, trims the transparent exterior, and protects unsupported source-white details—including equations with only a faint outline—for the required white notes page. |
+| `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster or selected native objects (`--shape-ids`). It opens the deck in PowerPoint, temporarily hides unselected objects only in memory, copies the exact visible selection, restores visibility, and closes without saving. It then trims the transparent exterior and protects unsupported source-white details—including dense glyphs with only partial backing—for the required white notes page. No PPTX package is rewritten; close the deck before running it. |
 | `finalize_lecture_notes.py` | Remove marked temporary slide previews and internal source-slide provenance from an edited draft. Refuse unedited `# Speaker Notes:` or `## Slide N` structure. |
 | `validate_lecture_notes.py` | Validate source-slide and narrative coverage, require the visual ledger to account for every selected source slide, reject prose substitution for distinct teaching scenes/analogies/diagrams, check the clickable nested Table of Contents, math delimiters, image links, asset hygiene, true transparency, white-page contrast, CSS backings, and retained slide canvases. Its JSON report embeds both ledgers with hashes so review survives scratch cleanup. |
 | `build_lecture_html.py` | Build the final Markdown into deterministic white-background standalone HTML, embed every final asset, and byte-verify each embedded payload. |
@@ -157,6 +157,7 @@ Lecture notes are a first-class derivative of the deck, not slide-by-slide speak
 
 - preserve all teaching content instead of summarizing it;
 - inspect the actual slides in Microsoft PowerPoint and retain every useful visual relationship through exact object selection;
+- keep concrete teaching scenes and every pedagogically distinct progressive state, rather than dismissing them as decoration or retaining only a later solution state;
 - use Markdown for prose, lists, tables, code, and math;
 - preserve transparent backgrounds and source-relative image sizes; and
 - deliver validated Markdown plus white-background, byte-embedded standalone HTML when requested.

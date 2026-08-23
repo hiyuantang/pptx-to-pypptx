@@ -58,7 +58,7 @@ VISUAL_LEDGER_HIGH_RISK = re.compile(
 )
 VISUAL_LEDGER_TEXT_SUBSTITUTE = re.compile(
     r"(?i)\b(?:markdown|prose|narrative|explanation|described?|written|table|list|"
-    r"equation|math|text|inline)\b"
+    r"equation|math|text|sentence|phrase|inline)\b"
 )
 VISUAL_LEDGER_NO_SPATIAL = re.compile(
     r"(?i)\bno instructional spatial relationship\b"
@@ -66,6 +66,11 @@ VISUAL_LEDGER_NO_SPATIAL = re.compile(
 VISUAL_LEDGER_EXACT_REPEAT = re.compile(
     r"(?i)\b(?:exact(?: or near-exact)?|near-exact)\b.*"
     r"\b(?:repeat|repetition|duplicate)\b"
+)
+VISUAL_LEDGER_PROGRESSIVE = re.compile(r"(?i)\bprogressive\b")
+VISUAL_LEDGER_NO_DISTINCT_EARLIER_STATE = re.compile(
+    r"(?i)(?:\bno\b.*\b(?:earlier|intermediate)\b.*\bdistinct\b|"
+    r"\b(?:earlier|intermediate)\b.*\bno\b.*\bdistinct\b)"
 )
 IMAGE_BACKGROUND_STYLE = re.compile(
     r"(?i)(?:^|;)\s*background(?:-color|-image)?\s*:"
@@ -622,6 +627,18 @@ def _validate_visual_ledger(
                     f"Visual ledger keep row {index + 1} must record its final asset filename"
                 )
             kept_assets.update(row_assets)
+            if (
+                len(row_slides) > 1
+                and VISUAL_LEDGER_PROGRESSIVE.search(slide_cell)
+                and len(row_assets) == 1
+                and not VISUAL_LEDGER_EXACT_REPEAT.search(reason)
+                and not VISUAL_LEDGER_NO_DISTINCT_EARLIER_STATE.search(reason)
+            ):
+                errors.append(
+                    f"Visual ledger keep row {index + 1} collapses a progressive family "
+                    "to one asset without confirming that no earlier or intermediate state "
+                    "teaches a distinct case, contrast, error, result, or referenced step"
+                )
         elif disposition == "retry":
             summary["retry"] += 1
             errors.append(
@@ -634,8 +651,9 @@ def _validate_visual_ledger(
                     f"Visual ledger omit row {index + 1} cites a rendering or extraction failure; "
                     "keep it as retry and resolve it through the fidelity escalation"
                 )
+            visual_descriptor = " ".join((claim, slide_cell, candidate))
             if (
-                VISUAL_LEDGER_HIGH_RISK.search(candidate)
+                VISUAL_LEDGER_HIGH_RISK.search(visual_descriptor)
                 and VISUAL_LEDGER_TEXT_SUBSTITUTE.search(reason)
             ):
                 if not VISUAL_LEDGER_NO_SPATIAL.search(reason):

@@ -55,6 +55,14 @@ Keep:
 - the final state of a progressive build; and
 - any earlier state that teaches a distinct case, contrast, error, result, or referenced intermediate step.
 
+A concrete scene remains instructional when it instantiates or disambiguates the
+example, even if its sentence is also transcribed. Do not relabel that scene as
+decoration. For every progressive family, compare the speaker notes with each
+state before choosing the final frame alone. Split limitation/error and
+remedy/result states into separate ledger rows and assets. One final asset is
+enough only when no earlier or intermediate state teaches a distinct point; say
+that explicitly in the ledger.
+
 Write as Markdown instead:
 
 - ordinary paragraphs, bullet lists, tables, code, and equations; and
@@ -101,6 +109,12 @@ uv run python <skill-dir>/scripts/prepare_lecture_asset.py \
 ```
 
 Use top-level object IDs; when an object is nested, select its containing group ID. Select only the teaching object and its attached labels, arrows, highlights, and callouts. Compare every output with the source slide in PowerPoint. Check font, line breaks, geometry, z-order, crop, effects, and completeness. Inspect it on light, dark, and checkerboard backgrounds.
+
+Use the supplied PowerPoint selection helper directly. Do not substitute
+LibreOffice, full-slide rendering, a slide PDF export, or an ad hoc renderer. A
+helper failure is an unresolved fidelity failure, not permission to change the
+rendering path. Treat the source deck as immutable: do not repair, rewrite,
+save, or create a modified PPTX copy.
 
 Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills. `prepare_lecture_asset.py` automatically adds a tight contrast underlay only where otherwise-unbacked source-white details would disappear on the white notes page. A faint antialiased or one-pixel outline is not sufficient backing: inspect equations, labels, and thin rules at native size on white. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
 

@@ -17,6 +17,9 @@ class PowerPointRenderError(RuntimeError):
 _READY_SCRIPT = r'''
 on run argv
   set targetName to item 1 of argv
+  tell application "System Events"
+    if not (exists process "Microsoft PowerPoint") then return "missing"
+  end tell
   tell application "Microsoft PowerPoint" to set openNames to name of every presentation
   if openNames contains targetName then return "ready"
   return "missing"
@@ -36,37 +39,67 @@ on run argv
   end repeat
   set AppleScript's text item delimiters to oldDelimiters
 
-  tell application "Microsoft PowerPoint"
-    set openNames to name of every presentation
-    if openNames does not contain targetName then error "Scratch presentation is not open"
-    activate
-    if name of active presentation is not targetName then error "Scratch presentation is not active"
-    set targetSlide to slide targetSlideNumber of active presentation
-    repeat with shapeIndex from (count of shapes of targetSlide) to 1 by -1
-      if selectedIndexes does not contain shapeIndex then delete shape shapeIndex of targetSlide
-    end repeat
-    if (count of shapes of targetSlide) is not (count of selectedIndexes) then ¬
-      error "PowerPoint did not retain the requested number of slide objects"
-    set view type of active window to slide view
-    go to slide (view of active window) number targetSlideNumber
-  end tell
+  set targetSlide to missing value
+  set originalVisibility to {}
+  try
+    tell application "Microsoft PowerPoint"
+      set openNames to name of every presentation
+      if openNames does not contain targetName then error "Target presentation is not open"
+      set targetPresentation to missing value
+      repeat with presentationIndex from 1 to count of openNames
+        if item presentationIndex of openNames is targetName then
+          set targetPresentation to presentation presentationIndex
+          exit repeat
+        end if
+      end repeat
+      if targetPresentation is missing value then error "Target presentation was not resolved"
+      set targetSlide to slide targetSlideNumber of targetPresentation
+      repeat with shapeIndex from 1 to count of shapes of targetSlide
+        set end of originalVisibility to visible of shape shapeIndex of targetSlide
+        if selectedIndexes does not contain shapeIndex then ¬
+          set visible of shape shapeIndex of targetSlide to false
+      end repeat
 
-  delay 0.25
-  tell application "System Events"
-    tell process "Microsoft PowerPoint"
-      keystroke "a" using command down
+      activate
+      if name of active presentation is not targetName then ¬
+        error "Target presentation is not active"
+      set view type of active window to slide view
+      go to slide (view of active window) number targetSlideNumber
     end tell
-  end tell
-  delay 0.25
 
-  tell application "Microsoft PowerPoint"
-    set targetSelection to selection of active window
-    if selection type of targetSelection is not selection type shapes then ¬
-      error "PowerPoint did not select the retained slide objects"
-    copy shape range (shape range of targetSelection)
-    unselect targetSelection
-  end tell
-  return "copied"
+    delay 0.25
+    tell application "System Events"
+      tell process "Microsoft PowerPoint"
+        keystroke "a" using command down
+      end tell
+    end tell
+    delay 0.25
+
+    tell application "Microsoft PowerPoint"
+      set targetSelection to selection of active window
+      if selection type of targetSelection is not selection type shapes then ¬
+        error "PowerPoint did not select the requested slide objects"
+      if (count of shapes of shape range of targetSelection) is not (count of selectedIndexes) then ¬
+        error "PowerPoint did not select the requested number of slide objects"
+      copy shape range (shape range of targetSelection)
+      unselect targetSelection
+      repeat with shapeIndex from 1 to count of shapes of targetSlide
+        set visible of shape shapeIndex of targetSlide to item shapeIndex of originalVisibility
+      end repeat
+    end tell
+    return "copied"
+  on error errorMessage number errorNumber
+    tell application "Microsoft PowerPoint"
+      if targetSlide is not missing value then
+        repeat with shapeIndex from 1 to count of originalVisibility
+          try
+            set visible of shape shapeIndex of targetSlide to item shapeIndex of originalVisibility
+          end try
+        end repeat
+      end if
+    end tell
+    error errorMessage number errorNumber
+  end try
 end run
 '''
 
@@ -144,12 +177,12 @@ def export_powerpoint_selection(
     output_png: Path,
     dpi: int,
 ) -> None:
-    """Have PowerPoint select retained scratch shapes and copy them natively."""
+    """Have PowerPoint copy requested objects without saving any PPTX change."""
     _require_powerpoint_toolchain()
     pptx_path = Path(pptx_path).resolve()
     output_png = Path(output_png).resolve()
     if not pptx_path.exists():
-        raise FileNotFoundError(f"Scratch PPTX not found: {pptx_path}")
+        raise FileNotFoundError(f"Target PPTX not found: {pptx_path}")
     if dpi <= 0:
         raise ValueError("DPI must be positive")
     if not shape_indices:
@@ -172,12 +205,17 @@ def export_powerpoint_selection(
         opened = False
         primary_error: BaseException | None = None
         try:
+            if _run_applescript(
+                _READY_SCRIPT, pptx_path.name, timeout=3
+            ) == "ready":
+                raise PowerPointRenderError(
+                    "Close the target deck in PowerPoint before exporting a lecture asset"
+                )
             _run(
                 ["open", "-a", "Microsoft PowerPoint", str(pptx_path)],
                 timeout=20,
             )
             launched = True
-            time.sleep(1)
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 try:
@@ -191,7 +229,7 @@ def export_powerpoint_selection(
                 time.sleep(0.25)
             if not opened:
                 raise PowerPointRenderError(
-                    "PowerPoint did not open the scratch selection within 60 seconds"
+                    "PowerPoint did not open the target deck within 60 seconds"
                 )
 
             copied = False
