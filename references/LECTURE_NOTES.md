@@ -33,16 +33,17 @@ Do not change the source deck or its speaker notes.
 - Preserve definitions, motivations, reasoning steps, examples, counterexamples, interpretations, caveats, limitations, and conclusions.
 - Remove only lecturer performance language, quiz mechanics, transcription artifacts, exact repetition, and structural slide labels.
 - Never defend missing explanation with headings, titles, or a shorter word count. Compare narrative words in the source notes with narrative words in the final notes and investigate every material gap.
+- Do not replace a source enumeration or example with plausible outside knowledge. Preserve the actual named items, numbers, equations, contrasts, and model examples taught in the source. Do not expand a citation, attribution, or claim beyond what the notes and slide state.
 - Do not organize the final document as `Slide 1`, `Slide 2`, and so on. Use meaningful `##` and `###` headings plus a complete nested Table of Contents.
 - Do not add outside facts or silently correct substantive claims unless the user asks.
 
-Use a scratch content ledger with one row per source slide or contiguous teaching unit:
+Build the scratch content ledger from the extracted speaker notes before drafting. Use one row per source slide or contiguous teaching unit:
 
-| Source slide(s) | Teaching unit | Destination | Disposition | Reason |
-|---|---|---|---|---|
-| 12-14 | Why bidirectional context matters | Bidirectional representations | `retain` | Explained in full. |
+| Source slide(s) | Teaching unit | Source details | Destination | Disposition | Reason |
+|---|---|---|---|---|---|
+| 12-14 | Why bidirectional context matters | 12: exact source phrase<br>13: exact source phrase<br>14: exact source phrase | Bidirectional representations | `retain` | Explained in full. |
 
-Every selected source slide must be covered. Merge only exact repetition; record any omission precisely.
+For every retained or merged slide that has speaker narrative, record at least one meaningful exact phrase from that slide as `<slide>: <phrase>`; separate entries with `<br>`. Choose phrases that collectively cover every source-specific named item, enumeration member, numerical value, equation, example, contrast, and concluding claim. Each recorded phrase must appear in both that slide's extracted speaker notes and the final learner-facing narrative. A high final word count does not compensate for substituting different facts. Every selected source slide must be covered. Merge only exact repetition; record any omission precisely.
 
 ## Visual rules
 
@@ -173,6 +174,7 @@ Use `--allow-opaque` only for a deliberately opaque photograph, screenshot, or i
 Before delivery, confirm:
 
 - all source slides and narrative teaching are covered;
+- every source-detail anchor is present in the matching source note and the final narrative, with no invented replacement details or unsupported expansions;
 - the visual ledger accounts for every selected source slide and keeps every visually distinct teaching example;
 - the Table of Contents matches the final headings;
 - notation, examples, contrasts, and numerical claims match the source;

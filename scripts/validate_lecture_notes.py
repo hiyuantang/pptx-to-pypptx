@@ -99,6 +99,8 @@ SOURCE_PREVIEW_BLOCK = re.compile(
 HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 CONTENT_WORD = re.compile(r"\b[\w'-]+\b", re.UNICODE)
 CONTENT_SLIDE_NUMBER = re.compile(r"\d+(?:[ \t]*[-–—][ \t]*\d+)?")
+CONTENT_DETAIL_BREAK = re.compile(r"(?i)<br\s*/?>")
+CONTENT_DETAIL_ENTRY = re.compile(r"^\s*(\d+)\s*:\s*(.+?)\s*$")
 
 
 def _has_exact_retained_visual_repeat(reason: str) -> bool:
@@ -313,23 +315,28 @@ def _normalize_asset_allowlist(
     return normalized, errors
 
 
-def _source_narrative_words(text: str) -> list[str]:
-    """Return words taught in extracted speaker notes, excluding export scaffolding."""
+def _source_narrative_text(text: str) -> str:
+    """Return teaching text from extracted speaker notes without export scaffolding."""
     text = SOURCE_PREVIEW_BLOCK.sub("", text)
     text = HTML_COMMENT.sub("", text)
     text = re.sub(r"(?m)^#{1,6}[ \t]+.*$", "", text)
     text = re.sub(r"(?i)_No speaker notes\._", "", text)
     text = text.replace("<.>", "")
     text = re.sub(
-        r"(?i)\[(?:DIRECT TO CAMERA|DTC\??|PAUSE)\]",
+        r"(?i)\[(?:DIRECT TO CAMERA|DTC\??|PAUSE|CLICK)\]",
         "",
         text,
     )
-    return CONTENT_WORD.findall(text)
+    return text
 
 
-def _final_narrative_words(text: str) -> list[str]:
-    """Return learner-facing prose words, excluding navigation and media markup."""
+def _source_narrative_words(text: str) -> list[str]:
+    """Return words taught in extracted speaker notes, excluding export scaffolding."""
+    return CONTENT_WORD.findall(_source_narrative_text(text))
+
+
+def _final_narrative_text(text: str) -> str:
+    """Return learner-facing prose without navigation and media markup."""
     text = re.sub(
         r"(?ms)^##[ \t]+Table of Contents[ \t]*$.*?(?=^##[ \t]+|\Z)",
         "",
@@ -340,7 +347,50 @@ def _final_narrative_words(text: str) -> list[str]:
     text = MARKDOWN_IMAGE_LINK.sub("", text)
     text = HTML_COMMENT.sub("", text)
     text = re.sub(r"(?m)^#{1,6}[ \t]+.*$", "", text)
-    return CONTENT_WORD.findall(text)
+    return text
+
+
+def _final_narrative_words(text: str) -> list[str]:
+    """Return learner-facing prose words, excluding navigation and media markup."""
+    return CONTENT_WORD.findall(_final_narrative_text(text))
+
+
+def _source_note_sections(text: str) -> dict[int, str]:
+    """Return the raw extracted speaker-note section for each marked source slide."""
+    matches = list(SOURCE_SLIDE_MARKER.finditer(text))
+    return {
+        int(match.group(1)): text[match.end():matches[index + 1].start()]
+        if index + 1 < len(matches)
+        else text[match.end():]
+        for index, match in enumerate(matches)
+    }
+
+
+def _normalized_detail_text(text: str) -> str:
+    """Normalize source-detail phrases for conservative exact containment checks."""
+    text = unicodedata.normalize("NFKC", html.unescape(text)).lower()
+    text = re.sub(r"[^\w]+", " ", text, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _content_detail_entries(value: str) -> tuple[list[tuple[int, str]], list[str]]:
+    """Parse ``slide: exact phrase`` entries separated by HTML line breaks."""
+    stripped = value.strip(" `")
+    if stripped.lower() in {"", "-", "—", "–", "n/a", "none"}:
+        return [], []
+    entries: list[tuple[int, str]] = []
+    errors: list[str] = []
+    for raw_entry in CONTENT_DETAIL_BREAK.split(value):
+        raw_entry = raw_entry.strip()
+        if not raw_entry:
+            continue
+        match = CONTENT_DETAIL_ENTRY.fullmatch(raw_entry)
+        if not match:
+            errors.append(raw_entry)
+            continue
+        phrase = match.group(2).strip(" `\"'")
+        entries.append((int(match.group(1)), phrase))
+    return entries, errors
 
 
 def _parse_slide_set(value: str) -> set[int]:
@@ -402,6 +452,7 @@ def _validate_source_and_content(
         "source_note_slides": 0,
         "content_ledger_rows": 0,
         "content_ledger_covered_slides": 0,
+        "content_detail_slides": 0,
         "source_narrative_words": 0,
         "final_narrative_words": len(_final_narrative_words(final_text)),
         "narrative_ratio": 0.0,
@@ -431,6 +482,7 @@ def _validate_source_and_content(
         if not expected_markers:
             errors.append("--source-slides selects no slides from the source PPTX")
     summary["source_selected_slides"] = len(expected_markers)
+    source_sections: dict[int, str] = {}
     if not source_notes_path.exists():
         errors.append(f"Source speaker notes not found: {source_notes_path}")
         source_text = ""
@@ -460,9 +512,12 @@ def _validate_source_and_content(
             errors.append(
                 f"Source speaker-note markers must {expectation} ({'; '.join(details)})"
             )
+        source_sections = _source_note_sections(source_text)
         summary["source_narrative_words"] = len(_source_narrative_words(source_text))
 
     covered_slides: set[int] = set()
+    detail_slides: set[int] = set()
+    final_narrative = _normalized_detail_text(_final_narrative_text(final_text))
     if not content_ledger_path.exists():
         errors.append(f"Content coverage ledger not found: {content_ledger_path}")
     else:
@@ -471,6 +526,7 @@ def _validate_source_and_content(
             lines,
             {
                 "slides": ("source slide",),
+                "details": ("source detail", "source anchor"),
                 "destination": ("destination",),
                 "disposition": ("disposition", "decision"),
                 "reason": ("reason",),
@@ -478,8 +534,8 @@ def _validate_source_and_content(
         )
         if header_index is None:
             errors.append(
-                "Content coverage ledger must contain Source slide(s), Destination, "
-                "Disposition, and Reason columns"
+                "Content coverage ledger must contain Source slide(s), Source details, "
+                "Destination, Disposition, and Reason columns"
             )
         else:
             started = False
@@ -497,6 +553,7 @@ def _validate_source_and_content(
                     continue
                 summary["content_ledger_rows"] += 1
                 slide_cell = cells[columns["slides"]]
+                detail_cell = cells[columns["details"]]
                 destination = cells[columns["destination"]].strip(" `")
                 disposition = cells[columns["disposition"]].strip(" `").lower()
                 reason = cells[columns["reason"]].strip()
@@ -520,6 +577,62 @@ def _validate_source_and_content(
                         f"Content ledger row {index + 1} must name a destination for "
                         f"{disposition}"
                     )
+                if disposition in {"retain", "merge"}:
+                    entries, malformed_entries = _content_detail_entries(detail_cell)
+                    for malformed in malformed_entries:
+                        errors.append(
+                            f"Content ledger row {index + 1} has malformed source detail "
+                            f"{malformed!r}; use '<slide>: <exact speaker-note phrase>' "
+                            "entries separated by <br>"
+                        )
+                    entry_slides: set[int] = set()
+                    for detail_slide, phrase in entries:
+                        if detail_slide not in row_slides:
+                            errors.append(
+                                f"Content ledger row {index + 1} source detail slide "
+                                f"{detail_slide} is outside its source-slide range"
+                            )
+                            continue
+                        normalized_phrase = _normalized_detail_text(phrase)
+                        phrase_words = CONTENT_WORD.findall(normalized_phrase)
+                        if len(phrase_words) < 2 or not any(
+                            len(word) >= 4 for word in phrase_words
+                        ):
+                            errors.append(
+                                f"Content ledger row {index + 1} source detail for slide "
+                                f"{detail_slide} is too generic: {phrase!r}"
+                            )
+                            continue
+                        source_narrative = _normalized_detail_text(
+                            _source_narrative_text(source_sections.get(detail_slide, ""))
+                        )
+                        if normalized_phrase not in source_narrative:
+                            errors.append(
+                                f"Content ledger row {index + 1} source detail for slide "
+                                f"{detail_slide} is not an exact speaker-note phrase: {phrase!r}"
+                            )
+                            continue
+                        entry_slides.add(detail_slide)
+                        if normalized_phrase not in final_narrative:
+                            errors.append(
+                                f"Content ledger row {index + 1} verified source detail from "
+                                f"slide {detail_slide} is missing from the final narrative: "
+                                f"{phrase!r}"
+                            )
+                            continue
+                        detail_slides.add(detail_slide)
+                    expected_detail_slides = {
+                        slide
+                        for slide in row_slides
+                        if _source_narrative_words(source_sections.get(slide, ""))
+                    }
+                    missing_detail_slides = sorted(expected_detail_slides - entry_slides)
+                    if missing_detail_slides:
+                        errors.append(
+                            f"Content ledger row {index + 1} lacks an exact source-detail "
+                            "anchor for retained speaker-note slide(s): "
+                            + ", ".join(map(str, missing_detail_slides))
+                        )
                 if not reason:
                     errors.append(f"Content ledger row {index + 1} has no reason")
         expected_slides = set(expected_markers)
@@ -536,6 +649,7 @@ def _validate_source_and_content(
                 "Content coverage ledger references out-of-range slide(s): "
                 + ", ".join(map(str, extra))
             )
+        summary["content_detail_slides"] = len(detail_slides)
 
     source_words = summary["source_narrative_words"]
     final_words = summary["final_narrative_words"]
@@ -781,6 +895,7 @@ def validate_lecture_notes(
         "source_note_slides": 0,
         "content_ledger_rows": 0,
         "content_ledger_covered_slides": 0,
+        "content_detail_slides": 0,
         "source_narrative_words": 0,
         "final_narrative_words": 0,
         "narrative_ratio": 0.0,
@@ -1158,7 +1273,8 @@ def main() -> None:
             f"{summary['source_note_slides']}/{summary['source_selected_slides']} "
             f"source-note slide(s) selected from a {summary['source_slides']}-slide deck, "
             f"{summary['content_ledger_covered_slides']}/{summary['source_selected_slides']} "
-            f"content-ledger slide(s), and {summary['final_narrative_words']}/"
+            f"content-ledger slide(s), {summary['content_detail_slides']} verified "
+            f"source-detail slide(s), and {summary['final_narrative_words']}/"
             f"{summary['source_narrative_words']} narrative words "
             f"({summary['narrative_ratio']:.1%})."
         )

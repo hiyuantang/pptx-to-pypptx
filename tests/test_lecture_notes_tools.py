@@ -82,16 +82,22 @@ def _source_notes(slide_count: int, narrative_words: int) -> str:
         f"## Slide {slide}: Topic\n"
         for slide in range(1, slide_count + 1)
     )
-    return f"# Speaker Notes: Lecture\n\n{markers}\n{'source ' * narrative_words}\n"
+    narrative = " ".join(
+        ["concept", "prose"] + ["source"] * max(0, narrative_words - 2)
+    )
+    return f"# Speaker Notes: Lecture\n\n{markers}\n{narrative}\n"
 
 
 def _content_ledger(slide_count: int, *, covered: str | None = None) -> str:
     covered = covered or f"1-{slide_count}"
+    anchor_slide = covered.rsplit("-", 1)[-1]
     return (
         "# Content coverage ledger\n\n"
-        "| Source slide(s) | Teaching unit | Destination in notes | Disposition | Reason |\n"
-        "|---|---|---|---|---|\n"
-        f"| {covered} | Core material | Core Concept | `retain` | Retained completely. |\n"
+        "| Source slide(s) | Teaching unit | Source details | Destination in notes | "
+        "Disposition | Reason |\n"
+        "|---|---|---|---|---|---|\n"
+        f"| {covered} | Core material | {anchor_slide}: concept prose | Core Concept | "
+        "`retain` | Retained completely. |\n"
     )
 
 
@@ -1550,7 +1556,8 @@ Concept prose.
                 "# Speaker Notes: Lecture\n\n"
                 "<!-- lecture-source-slide: 2 -->\n## Slide 2: Topic\n"
                 "<!-- lecture-source-slide: 3 -->\n## Slide 3: Topic\n"
-                + "source " * 20,
+                + "concept prose "
+                + "source " * 18,
                 encoding="utf-8",
             )
             content_ledger = root / "content-ledger.md"
@@ -1571,6 +1578,128 @@ Concept prose.
         self.assertEqual(validation["errors"], [])
         self.assertEqual(validation["summary"]["source_slides"], 5)
         self.assertEqual(validation["summary"]["source_selected_slides"], 2)
+
+    def test_source_content_validation_requires_source_detail_column(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(_lecture_markdown(), encoding="utf-8")
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 1)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(_source_notes(1, 4), encoding="utf-8")
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(
+                "| Source slide(s) | Teaching unit | Destination | Disposition | Reason |\n"
+                "|---|---|---|---|---|\n"
+                "| 1 | Core | Core Concept | retain | Retained. |\n",
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertTrue(any(
+            "must contain Source slide(s), Source details" in error
+            for error in validation["errors"]
+        ))
+
+    def test_source_content_validation_rejects_invented_detail_anchor(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(
+                    "Human power was followed by fire, water, and wind power."
+                ),
+                encoding="utf-8",
+            )
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 2)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(
+                "# Speaker Notes: Lecture\n\n"
+                "<!-- lecture-source-slide: 1 -->\n## Slide 1: Power\n"
+                "For centuries, we had human power.\n"
+                "<!-- lecture-source-slide: 2 -->\n## Slide 2: Engines\n"
+                "Then came the internal combustion engine, turbo engine, and hybrid engine.\n",
+                encoding="utf-8",
+            )
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(
+                "| Source slide(s) | Teaching unit | Source details | Destination | "
+                "Disposition | Reason |\n"
+                "|---|---|---|---|---|---|\n"
+                "| 1-2 | Power sequence | 1: human power<br>2: fire and wind | "
+                "Core Concept | retain | Retained. |\n",
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertTrue(any(
+            "is not an exact speaker-note phrase: 'fire and wind'" in error
+            for error in validation["errors"]
+        ))
+
+    def test_source_content_validation_rejects_detail_missing_from_final(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("Human power began the sequence."),
+                encoding="utf-8",
+            )
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 2)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(
+                "# Speaker Notes: Lecture\n\n"
+                "<!-- lecture-source-slide: 1 -->\n## Slide 1: Power\n"
+                "For centuries, we had human power.\n"
+                "<!-- lecture-source-slide: 2 -->\n## Slide 2: Engines\n"
+                "Then came the internal combustion engine.\n",
+                encoding="utf-8",
+            )
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(
+                "| Source slide(s) | Teaching unit | Source details | Destination | "
+                "Disposition | Reason |\n"
+                "|---|---|---|---|---|---|\n"
+                "| 1-2 | Power sequence | 1: human power<br>2: internal combustion engine | "
+                "Core Concept | retain | Retained. |\n",
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertTrue(any(
+            "missing from the final narrative: 'internal combustion engine'" in error
+            for error in validation["errors"]
+        ))
 
     def test_source_content_validation_rejects_missing_last_note_slide(self):
         with tempfile.TemporaryDirectory() as tmpdir:
