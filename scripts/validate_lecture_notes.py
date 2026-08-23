@@ -47,14 +47,16 @@ VISUAL_LEDGER_MEDIA = re.compile(
 VISUAL_LEDGER_RENDER_FAILURE = re.compile(
     r"(?i)\b(?:powerpoint|render(?:er|ing|ed)?|font substitution|"
     r"wrapp?(?:ed|ing|s)?|clipp?(?:ed|ing)?|blank|illegible|layout|geometry|"
-    r"extract(?:ion|ed|ing)?|opaque|transparen(?:cy|t))\b"
+    r"extract(?:ion|ed|ing)?|opaque|transparen(?:cy|t)|contrast|foreground|"
+    r"background|white[ -]page|light[ -]page)\b"
 )
 VISUAL_LEDGER_HIGH_RISK = re.compile(
     r"(?i)\b(?:diagrams?|pipelines?|architectures?|flows?|process(?:es)?|"
     r"before[/-]after|before-and-after|workflow|state|model output|annotated|"
     r"task heads?|head pipelines?|scenes?|analog(?:y|ies)|illustrations?|cartoons?|"
     r"photographs?|photos?|screenshots?|charts?|timelines?|plots?|graphs?|maps?|"
-    r"geometr(?:y|ies)|spatial relationships?|worked visuals?|arrows?)\b|"
+    r"geometr(?:y|ies)|spatial relationships?|worked visuals?|arrows?|mappings?|"
+    r"three[ -]dimensional|3[ -]?d|stack(?:ed|ing)? layers?)\b|"
     r"\binput[/\-](?:[A-Za-z]+[/\-])?output\b"
 )
 VISUAL_LEDGER_TEXT_SUBSTITUTE = re.compile(
@@ -80,6 +82,16 @@ VISUAL_LEDGER_NO_DISTINCT_EARLIER_STATE = re.compile(
 VISUAL_LEDGER_UNRESOLVED_DISCARD = re.compile(
     r"(?i)\b(?:could not pass|failed (?:the )?(?:validator|validation)|"
     r"(?:was|were) (?:rejected|discarded|excluded|omitted)|not retained)\b"
+)
+VISUAL_LEDGER_UNIQUE_VISUAL_ADMISSION = re.compile(
+    r"(?i)(?:"
+    r"\buniqu(?:e|ely)\b.{0,100}\b(?:visual|diagram|figure|illustration|scene|state|"
+    r"mapping|relationship|architecture|flow|pipeline|geometry|three[ -]dimensional|"
+    r"3[ -]?d)\b|"
+    r"\b(?:visual|diagram|figure|illustration|scene|state|mapping|relationship|"
+    r"architecture|flow|pipeline|geometry|three[ -]dimensional|3[ -]?d)\b.{0,100}"
+    r"\buniqu(?:e|ely)\b"
+    r")"
 )
 VISUAL_LEDGER_RESOLVED_REEXPORT = re.compile(
     r"(?i)\b(?:re-exported|reextracted|re-extracted|resolved|final asset .{0,80}"
@@ -798,7 +810,17 @@ def _validate_visual_ledger(
                     f"Visual ledger omit row {index + 1} cites a rendering or extraction failure; "
                     "keep it as retry and resolve it through the fidelity escalation"
                 )
-            visual_descriptor = candidate
+            if (
+                VISUAL_LEDGER_UNIQUE_VISUAL_ADMISSION.search(reason)
+                and VISUAL_LEDGER_TEXT_SUBSTITUTE.search(reason)
+                and not _has_exact_retained_visual_repeat(reason)
+            ):
+                errors.append(
+                    f"Visual ledger omit row {index + 1} admits that a unique instructional "
+                    "visual was replaced by text or a different visual; keep the source visual "
+                    "as retry until a source-faithful asset passes QA"
+                )
+            visual_descriptor = f"{claim} {candidate}"
             if (
                 VISUAL_LEDGER_HIGH_RISK.search(visual_descriptor)
                 and VISUAL_LEDGER_TEXT_SUBSTITUTE.search(reason)

@@ -87,6 +87,8 @@ An exact-repeat omission must name another retained visual asset that is actuall
 
 Review every slide and build family. Asset count is not a target. A `retry` remains unresolved until the source visual is faithful or a genuine content-based omission is justified. Never turn a required teaching visual into an omission because extraction or validation failed.
 
+Classify the source visual before extraction and keep that classification stable. Do not relabel a unique diagram, mapping, scene, analogy, architecture, or other instructional spatial relationship as `Not a visual candidate` after transparency, canvas, font, or white-page contrast QA fails. A technical or contrast failure remains `retry`: recapture the native selection, refine the selected PowerPoint objects, or use the localized contrast underlay from `prepare_lecture_asset.py`. A different retained diagram can replace it only when it is an exact or near-exact visual repetition, not merely because it teaches a related concept.
+
 ## Extract visuals
 
 For an existing picture, extract the original candidate:
