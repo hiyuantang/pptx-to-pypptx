@@ -14,8 +14,8 @@ from helpers.lecture_assets import (
     trim_transparent,
 )
 from helpers.lecture_shapes import (
-    isolate_slide_shapes,
     parse_shape_ids,
+    resolve_slide_shape_selection,
 )
 from helpers.powerpoint import export_powerpoint_selection
 from helpers.pptx_utils import count_slides
@@ -48,19 +48,13 @@ def load_source_image(
             "PPTX lecture assets require --shape-ids; select the exact native "
             "PowerPoint objects instead of rendering a slide region"
         )
+    target = target.resolve()
     with tempfile.TemporaryDirectory() as tmpdir:
-        scratch = Path(tmpdir)
-        isolated_target = scratch / f"lecture-selection-{scratch.name}.pptx"
         rendered = Path(tmpdir) / "lecture-selection.png"
-        selection_info = isolate_slide_shapes(
-            target,
-            slide,
-            shape_ids,
-            isolated_target,
-        )
+        selection_info = resolve_slide_shape_selection(target, slide, shape_ids)
         export_powerpoint_selection(
-            isolated_target,
-            slide=selection_info["scratch_slide"],
+            target,
+            slide=selection_info["slide"],
             shape_indices=selection_info["selected_shape_indices"],
             output_png=rendered,
             dpi=dpi,

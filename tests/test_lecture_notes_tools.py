@@ -27,8 +27,8 @@ from helpers.lecture_assets import (
     trim_transparent,
 )
 from helpers.lecture_shapes import (
-    isolate_slide_shapes,
     parse_shape_ids,
+    resolve_slide_shape_selection,
 )
 from helpers.pptx_utils import read_slide_size
 from helpers.slide_xml import read_slide_shapes
@@ -285,31 +285,31 @@ Concept prose.
         with self.assertRaisesRegex(ValueError, "slide-number headings"):
             finalize_markdown(draft)
 
-    def test_isolate_slide_shapes_keeps_only_requested_object_for_powerpoint(self):
+    def test_resolve_slide_shape_selection_finds_requested_object_for_powerpoint(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             target = root / "lecture.pptx"
-            isolated = root / "isolated.pptx"
             make_fixture_pptx(target)
 
-            result = isolate_slide_shapes(target, 1, [3], isolated)
-            self.assertEqual(isolated.read_bytes(), target.read_bytes())
+            original = target.read_bytes()
+            result = resolve_slide_shape_selection(target, 1, [3])
+            self.assertEqual(target.read_bytes(), original)
 
         self.assertEqual(result["shape_ids"], [3])
         self.assertEqual(result["selected_shape_indices"], [2])
         self.assertEqual(result["selected_top_level_shapes"], 1)
         self.assertEqual(result["shape_names"], ["Picture 3"])
 
-    def test_isolate_slide_shapes_preserves_presentation_structure(self):
+    def test_resolve_slide_shape_selection_preserves_presentation_structure(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             target = root / "lecture.pptx"
-            isolated = root / "isolated.pptx"
             make_fixture_pptx(target)
+            original = target.read_bytes()
 
-            result = isolate_slide_shapes(target, 2, [3], isolated)
+            result = resolve_slide_shape_selection(target, 2, [3])
 
-            with zipfile.ZipFile(isolated, "r") as archive:
+            with zipfile.ZipFile(target, "r") as archive:
                 presentation = ET.fromstring(archive.read("ppt/presentation.xml"))
                 relationships = ET.fromstring(
                     archive.read("ppt/_rels/presentation.xml.rels")
@@ -325,8 +325,9 @@ Concept prose.
                 for relationship in relationships.findall(f"{{{PKG_R}}}Relationship")
                 if relationship.get("Type", "").endswith("/theme")
             ]
+            self.assertEqual(target.read_bytes(), original)
 
-        self.assertEqual(result["scratch_slide"], 2)
+        self.assertEqual(result["slide"], 2)
         self.assertEqual(len(slide_ids), 2)
         self.assertEqual(
             [slide_id.get(f"{{{R}}}id") for slide_id in slide_ids],
@@ -370,15 +371,14 @@ Concept prose.
         self.assertEqual(raw["id"], "8")
         self.assertEqual((raw["x"], raw["y"], raw["w"], raw["h"]), (2.0, 4.0, 1.0, 0.5))
 
-    def test_isolate_selected_group_child_requires_parent_group(self):
+    def test_resolve_selected_group_child_requires_parent_group(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             target = root / "lecture.pptx"
-            isolated = root / "isolated-child.pptx"
             make_fixture_pptx(target)
 
             with self.assertRaisesRegex(ValueError, "containing group ID"):
-                isolate_slide_shapes(target, 1, [5], isolated)
+                resolve_slide_shape_selection(target, 1, [5])
 
     def test_extract_assets_preserves_alpha_and_deduplicates_usage(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -525,6 +525,25 @@ Concept prose.
         self.assertFalse(stats["applied"])
         self.assertEqual(repaired.tobytes(), image.tobytes())
 
+    def test_light_page_detector_rejects_dense_glyph_with_partial_backing(self):
+        image = Image.new("RGBA", (128, 96), (0, 0, 0, 0))
+        drawing = ImageDraw.Draw(image)
+        drawing.rectangle((54, 28, 73, 29), fill=(40, 44, 48, 255))
+        drawing.rectangle((54, 66, 73, 67), fill=(40, 44, 48, 255))
+        drawing.rectangle((48, 32, 79, 63), fill=(255, 255, 255, 255))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            before = Path(tmpdir) / "partial-backing.png"
+            after = Path(tmpdir) / "repaired.png"
+            image.save(before)
+            self.assertTrue(inspect_light_background_risk(before)["likely_unreadable_on_white"])
+
+            repaired, stats = add_light_background_underlay(image)
+            repaired.save(after)
+
+            self.assertTrue(stats["applied"])
+            self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
+
     def test_strict_validator_rejects_bare_white_foreground(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -668,6 +687,69 @@ Concept prose.
             )
 
         self.assertEqual(validation["errors"], [])
+
+    def test_visual_ledger_rejects_scene_dismissed_as_redundant_with_sentence(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(_lecture_markdown(), encoding="utf-8")
+            ledger = root / "visual-coverage-ledger.md"
+            ledger.write_text(
+                _visual_ledger([
+                    (
+                        "Character scene for word-sense disambiguation",
+                        "omit",
+                        "Decoration adds nothing beyond the retained sentence and phrase.",
+                    ),
+                ]),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertTrue(any(
+            "replaces a diagrammatic candidate with text" in error
+            for error in validation["errors"]
+        ))
+
+    def test_visual_ledger_rejects_unaudited_single_asset_progression(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "final.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Progressive diagram](lecture-notes-assets/final.png)"),
+                encoding="utf-8",
+            )
+            ledger = root / "visual-coverage-ledger.md"
+            ledger.write_text(
+                "# Visual coverage ledger\n\n"
+                "| Teaching claim | Source slide(s) / build family | Candidate visual | "
+                "Disposition | Reason / QA result |\n"
+                "|---|---|---|---|---|\n"
+                "| Limitation then solution | 4-8 progressive build | Diagram states | "
+                "`keep` | Final state retained as `final.png`. |\n",
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertTrue(any(
+            "collapses a progressive family" in error
+            for error in validation["errors"]
+        ))
 
     def test_visual_ledger_requires_claim_and_source_slide_columns(self):
         with tempfile.TemporaryDirectory() as tmpdir:

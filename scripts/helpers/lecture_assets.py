@@ -133,9 +133,24 @@ def _unsupported_light_foreground_mask(
                 strong_support_density >= 0.04
                 and supported_fraction >= 0.30
             )
+            def support_density_in(box: tuple[int, int, int, int]) -> float:
+                box_width = box[2] - box[0]
+                box_height = box[3] - box[1]
+                if box_width <= 0 or box_height <= 0:
+                    return 0.0
+                pixels = raw_support.crop(box).histogram()[255]
+                return pixels / (box_width * box_height)
+
+            side_support = (
+                support_density_in((expanded[0], expanded[1], expanded[2], min_y)),
+                support_density_in((expanded[0], max_y + 1, expanded[2], expanded[3])),
+                support_density_in((expanded[0], min_y, min_x, max_y + 1)),
+                support_density_in((max_x + 1, min_y, expanded[2], max_y + 1)),
+            )
             compact_enclosed_fill = (
                 component_density >= 0.45
                 and min(component_width, component_height) >= max(12, support_radius * 3)
+                and min(side_support) >= 0.20
             )
             has_support = (
                 support_density >= 0.18

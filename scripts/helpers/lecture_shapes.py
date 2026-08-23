@@ -1,6 +1,5 @@
-"""Prepare a byte-identical PowerPoint copy for native shape selection."""
+"""Resolve PowerPoint shape IDs for native in-application selection."""
 
-import shutil
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -60,25 +59,20 @@ def _shape_inventory(sp_tree: ET.Element) -> dict[int, tuple[str, int]]:
     return inventory
 
 
-def isolate_slide_shapes(
+def resolve_slide_shape_selection(
     source: Path,
     slide: int,
     shape_ids: list[int],
-    destination: Path,
 ) -> dict:
-    """Copy a deck unchanged and identify selected top-level slide objects.
+    """Identify selected top-level objects without changing or copying a deck.
 
-    PowerPoint removes the unselected objects only in memory after opening the
-    scratch copy. The package itself is never rewritten, so every relationship,
-    feature wrapper, and presentation property remains exactly as PowerPoint
-    authored it.
+    PowerPoint temporarily hides unselected objects only in memory, copies the
+    requested visible selection, restores visibility, and closes without saving.
+    The PPTX package is never rewritten.
     """
     source = Path(source)
-    destination = Path(destination)
     if not source.exists():
         raise FileNotFoundError(f"Target PPTX not found: {source}")
-    if source.resolve() == destination.resolve():
-        raise ValueError("Shape isolation destination must differ from the source PPTX")
     total = count_slides(source)
     if not 1 <= slide <= total:
         raise ValueError(f"Slide {slide} is outside the deck's 1-{total} range")
@@ -110,14 +104,10 @@ def isolate_slide_shapes(
             f"Available: {available or 'none'}"
         )
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
-
     return {
         "slide": slide,
         "shape_ids": shape_ids,
         "shape_names": [inventory[shape_id][0] for shape_id in shape_ids],
         "selected_shape_indices": [inventory[shape_id][1] for shape_id in shape_ids],
         "selected_top_level_shapes": len(shape_ids),
-        "scratch_slide": slide,
     }
