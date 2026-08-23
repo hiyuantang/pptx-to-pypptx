@@ -8,6 +8,7 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from helpers.lecture_assets import (
+    add_light_background_underlay,
     parse_hex_color,
     remove_edge_background,
     trim_transparent,
@@ -173,6 +174,7 @@ def main() -> None:
         trim=trim,
         padding=args.padding,
     )
+    prepared, contrast_stats = add_light_background_underlay(prepared)
     output.parent.mkdir(parents=True, exist_ok=True)
     prepared.save(output, format="PNG")
     print(f"Wrote lecture asset to {output} ({prepared.width}×{prepared.height}px)")
@@ -189,6 +191,12 @@ def main() -> None:
         print(
             f"Removed {stats['removed_fraction']:.1%} edge-connected background "
             f"using {stats['background']} at tolerance {stats['tolerance']}."
+        )
+    if contrast_stats and contrast_stats["applied"]:
+        print(
+            "Added a tight light-page contrast underlay behind "
+            f"{contrast_stats['source_light_pixels']} unsupported source-white pixel(s); "
+            "the exterior remains transparent."
         )
     print("Inspect the output visually before linking it from lecture notes.")
 

@@ -11,7 +11,12 @@ from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from helpers.lecture_assets import inspect_canvas_risk, inspect_raster, sha256_file
+from helpers.lecture_assets import (
+    inspect_canvas_risk,
+    inspect_light_background_risk,
+    inspect_raster,
+    sha256_file,
+)
 from helpers.pptx_utils import count_slides, parse_slide_range
 
 
@@ -663,6 +668,8 @@ def validate_lecture_notes(
     opaque_files: set[Path] = set()
     canvas_files: set[Path] = set()
     canvas_details: dict[str, dict] = {}
+    light_background_files: set[Path] = set()
+    light_background_details: dict[str, dict] = {}
     visual_ledger_summary = {"rows": 0, "kept": 0, "omitted": 0, "retry": 0}
     source_summary = {
         "source_slides": 0,
@@ -764,6 +771,15 @@ def validate_lecture_notes(
                 canvas_details[relative_path] = canvas_info
                 if canvas_info["likely_canvas"]:
                     canvas_files.add(resolved)
+            try:
+                light_info = inspect_light_background_risk(resolved)
+            except Exception as exc:
+                errors.append(f"Cannot inspect linked image on a white page {raw_target}: {exc}")
+            else:
+                relative_path = resolved.relative_to(assets_root).as_posix()
+                light_background_details[relative_path] = light_info
+                if light_info["likely_unreadable_on_white"]:
+                    light_background_files.add(resolved)
 
     asset_files = {
         path.resolve()
@@ -832,6 +848,20 @@ def validate_lecture_notes(
                 f"Allowed canvas asset is not a linked likely-canvas raster: {relative_path}"
             )
 
+    for path in sorted(light_background_files):
+        relative_path = path.relative_to(assets_root).as_posix()
+        detail = light_background_details[relative_path]
+        message = (
+            "Raster contains unsupported source-white foreground that disappears on the "
+            f"required white page: {relative_path} "
+            f"({detail['unsupported_light_pixels']} risky pixel(s)); regenerate it with "
+            "prepare_lecture_asset.py so the transparent asset receives a tight contrast underlay"
+        )
+        if strict_transparency:
+            errors.append(message)
+        else:
+            warnings.append(message)
+
     if visual_ledger_path is not None:
         ledger_errors, ledger_warnings, visual_ledger_summary = _validate_visual_ledger(
             visual_ledger_path,
@@ -870,6 +900,7 @@ def validate_lecture_notes(
             "allowed_opaque_rasters": len(allowed_opaque_used),
             "likely_canvas_rasters": len(canvas_files),
             "allowed_canvas_rasters": len(allowed_canvas_used),
+            "light_background_risk_rasters": len(light_background_files),
             "toc_links": toc_links,
             "visual_ledger_rows": visual_ledger_summary["rows"],
             "visual_ledger_kept": visual_ledger_summary["kept"],
@@ -879,6 +910,7 @@ def validate_lecture_notes(
         },
         "details": {
             "canvas_checks": canvas_details,
+            "light_background_checks": light_background_details,
             "inputs": {
                 "source_pptx": _file_evidence(source_pptx),
                 "source_notes": _file_evidence(source_notes_path),
@@ -999,6 +1031,7 @@ def main() -> None:
             f"{summary['allowed_opaque_rasters']} explicitly allowed, "
             f"{summary['likely_canvas_rasters']} likely canvas raster(s), "
             f"{summary['allowed_canvas_rasters']} explicitly allowed, "
+            f"{summary['light_background_risk_rasters']} light-page contrast risk(s), "
             f"{summary['toc_links']} TOC link(s), "
             f"{summary['visual_ledger_rows']} visual-ledger row(s) "
             f"({summary['visual_ledger_kept']} keep, "

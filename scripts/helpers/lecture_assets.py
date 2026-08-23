@@ -4,7 +4,7 @@ import hashlib
 from collections import deque
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageFilter
 
 
 def sha256_file(path: Path) -> str:
@@ -31,6 +31,146 @@ def inspect_raster(path: Path) -> dict:
             "has_transparency": alpha_min < 255,
             "alpha_range": [alpha_min, alpha_max],
         }
+
+
+def _unsupported_light_foreground_mask(
+    image: Image.Image,
+    *,
+    support_radius: int = 4,
+    light_threshold: int = 232,
+    neutral_tolerance: int = 28,
+) -> Image.Image:
+    """Return light neutral components that lack contrasting local backing.
+
+    PowerPoint diagrams authored on a dark slide often contain white text and
+    arrows directly over the slide background. Native copy correctly makes the
+    slide exterior transparent, but those foreground pixels then disappear on
+    a white notes page. Pixels over an actual shape remain locally opaque and
+    are therefore left alone.
+    """
+    if support_radius < 1:
+        raise ValueError("Support radius must be positive")
+    rgba = image.convert("RGBA")
+    red, green, blue, alpha = rgba.split()
+    minimum = ImageChops.darker(ImageChops.darker(red, green), blue)
+    maximum = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    chroma = ImageChops.subtract(maximum, minimum)
+    light = minimum.point(lambda value: 255 if value >= light_threshold else 0)
+    neutral = chroma.point(lambda value: 255 if value <= neutral_tolerance else 0)
+    visible = alpha.point(lambda value: 255 if value >= 48 else 0)
+    candidates = ImageChops.multiply(ImageChops.multiply(light, neutral), visible)
+
+    # A light component is safe when any part of it sits beside an actual
+    # contrasting source pixel. This recognizes white text inside colored
+    # shapes and white shapes with a real outline without mistaking the light
+    # pixels' own antialiasing for a background.
+    dark = maximum.point(lambda value: 255 if value <= 188 else 0)
+    colorful = chroma.point(lambda value: 255 if value >= 44 else 0)
+    support = ImageChops.multiply(ImageChops.lighter(dark, colorful), visible)
+    support = support.filter(ImageFilter.MaxFilter(support_radius * 2 + 1))
+    supported_candidates = ImageChops.multiply(candidates, support)
+
+    width, height = candidates.size
+    candidate_pixels = bytearray(candidates.tobytes())
+    supported_pixels = bytearray(supported_candidates.tobytes())
+    unseen = bytearray(1 if value else 0 for value in candidate_pixels)
+    unsupported_pixels = bytearray(width * height)
+    for start in range(width * height):
+        if not unseen[start]:
+            continue
+        unseen[start] = 0
+        queue = deque([start])
+        component: list[int] = []
+        has_support = False
+        while queue:
+            index = queue.popleft()
+            component.append(index)
+            has_support = has_support or bool(supported_pixels[index])
+            x = index % width
+            y = index // width
+            for dy in (-1, 0, 1):
+                neighbor_y = y + dy
+                if not 0 <= neighbor_y < height:
+                    continue
+                row = neighbor_y * width
+                for dx in (-1, 0, 1):
+                    neighbor_x = x + dx
+                    if dx == 0 and dy == 0 or not 0 <= neighbor_x < width:
+                        continue
+                    neighbor = row + neighbor_x
+                    if unseen[neighbor]:
+                        unseen[neighbor] = 0
+                        queue.append(neighbor)
+        if not has_support:
+            for index in component:
+                unsupported_pixels[index] = 255
+    return Image.frombytes("L", (width, height), bytes(unsupported_pixels))
+
+
+def inspect_light_background_risk(path: Path) -> dict:
+    """Detect source-white foreground that would disappear on a white page."""
+    with Image.open(path) as original:
+        original.seek(0)
+        rgba = original.convert("RGBA")
+    mask = _unsupported_light_foreground_mask(rgba)
+    pixels = mask.histogram()[255]
+    total = rgba.width * rgba.height
+    threshold = max(16, round(total * 0.00002))
+    return {
+        "unsupported_light_pixels": pixels,
+        "unsupported_light_fraction": pixels / total,
+        "risk_threshold_pixels": threshold,
+        "likely_unreadable_on_white": pixels >= threshold,
+    }
+
+
+def add_light_background_underlay(
+    image: Image.Image,
+    *,
+    underlay_color: tuple[int, int, int] = (32, 36, 38),
+) -> tuple[Image.Image, dict]:
+    """Add a tight dark underlay only behind unsupported white foreground.
+
+    The source pixels remain unchanged. The added pixels form a small outline
+    around otherwise unbacked white text or lines, preserving a transparent
+    exterior while making the same asset legible on both white and dark pages.
+    """
+    rgba = image.convert("RGBA")
+    radius = max(2, min(6, round(min(rgba.size) / 500)))
+    unsupported = _unsupported_light_foreground_mask(
+        rgba,
+        support_radius=radius,
+    )
+    source_pixels = unsupported.histogram()[255]
+    total = rgba.width * rgba.height
+    threshold = max(16, round(total * 0.00002))
+    if source_pixels < threshold:
+        return rgba, {
+            "applied": False,
+            "source_light_pixels": source_pixels,
+            "underlay_pixels": 0,
+            "underlay_fraction": 0.0,
+            "radius": radius,
+        }
+
+    kernel = radius * 2 + 1
+    underlay_alpha = unsupported.filter(ImageFilter.MaxFilter(kernel))
+    existing_alpha = rgba.getchannel("A")
+    transparent_room = ImageChops.invert(existing_alpha)
+    added_alpha = ImageChops.multiply(underlay_alpha, transparent_room)
+    underlay_pixels = sum(count for value, count in enumerate(added_alpha.histogram()) if value)
+
+    backing = Image.new("RGBA", rgba.size, (*underlay_color, 0))
+    backing.putalpha(underlay_alpha)
+    result = Image.alpha_composite(backing, rgba)
+    return result, {
+        "applied": True,
+        "source_light_pixels": source_pixels,
+        "underlay_pixels": underlay_pixels,
+        "underlay_fraction": underlay_pixels / total,
+        "radius": radius,
+        "color": "#" + "".join(f"{channel:02x}" for channel in underlay_color),
+    }
 
 
 def _largest_component(mask: bytearray, width: int, height: int) -> dict:
