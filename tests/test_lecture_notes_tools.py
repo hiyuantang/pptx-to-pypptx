@@ -22,7 +22,6 @@ from helpers.lecture_assets import (
     trim_transparent,
 )
 from helpers.lecture_shapes import (
-    POWERPOINT_EXPORT_GROUP_NAME,
     isolate_slide_shapes,
     parse_shape_ids,
 )
@@ -281,7 +280,7 @@ Concept prose.
         with self.assertRaisesRegex(ValueError, "slide-number headings"):
             finalize_markdown(draft)
 
-    def test_isolate_slide_shapes_wraps_only_requested_object_for_powerpoint(self):
+    def test_isolate_slide_shapes_keeps_only_requested_object_for_powerpoint(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             target = root / "lecture.pptx"
@@ -289,30 +288,14 @@ Concept prose.
             make_fixture_pptx(target)
 
             result = isolate_slide_shapes(target, 1, [3], isolated)
-
-            with zipfile.ZipFile(isolated, "r") as archive:
-                slide_xml = ET.fromstring(archive.read("ppt/slides/slide1.xml"))
-            shape_tree = slide_xml.find(f".//{{{P}}}spTree")
-            top_level = [
-                child for child in list(shape_tree)
-                if child.tag not in {f"{{{P}}}nvGrpSpPr", f"{{{P}}}grpSpPr"}
-            ]
-            identities = {
-                int(node.get("id")): node.get("name")
-                for node in slide_xml.findall(f".//{{{P}}}cNvPr")
-            }
+            self.assertEqual(isolated.read_bytes(), target.read_bytes())
 
         self.assertEqual(result["shape_ids"], [3])
-        self.assertEqual(result["export_shape_name"], POWERPOINT_EXPORT_GROUP_NAME)
-        self.assertIn(3, identities)
-        self.assertEqual(identities[3], "Picture 3")
-        self.assertNotIn(2, identities)
-        self.assertIn(POWERPOINT_EXPORT_GROUP_NAME, identities.values())
-        self.assertNotIn("Lecture asset temporary background", identities.values())
-        self.assertEqual(len(top_level), 1)
-        self.assertEqual(top_level[0].tag, f"{{{P}}}grpSp")
+        self.assertEqual(result["selected_shape_indices"], [2])
+        self.assertEqual(result["selected_top_level_shapes"], 1)
+        self.assertEqual(result["shape_names"], ["Picture 3"])
 
-    def test_isolate_slide_shapes_exposes_selected_source_slide_as_scratch_slide_one(self):
+    def test_isolate_slide_shapes_preserves_presentation_structure(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             target = root / "lecture.pptx"
@@ -338,11 +321,17 @@ Concept prose.
                 if relationship.get("Type", "").endswith("/theme")
             ]
 
-        self.assertEqual(result["scratch_slide"], 1)
-        self.assertEqual(len(slide_ids), 1)
-        self.assertEqual(slide_ids[0].get(f"{{{R}}}id"), "rIdSlide2")
-        self.assertEqual(len(slide_relationships), 1)
-        self.assertEqual(slide_relationships[0].get("Id"), "rIdSlide2")
+        self.assertEqual(result["scratch_slide"], 2)
+        self.assertEqual(len(slide_ids), 2)
+        self.assertEqual(
+            [slide_id.get(f"{{{R}}}id") for slide_id in slide_ids],
+            ["rIdSlide1", "rIdSlide2"],
+        )
+        self.assertEqual(len(slide_relationships), 2)
+        self.assertEqual(
+            [relationship.get("Id") for relationship in slide_relationships],
+            ["rIdSlide1", "rIdSlide2"],
+        )
         self.assertEqual(len(theme_relationships), 1)
 
     def test_shape_id_parser_deduplicates_and_validates(self):
@@ -376,27 +365,15 @@ Concept prose.
         self.assertEqual(raw["id"], "8")
         self.assertEqual((raw["x"], raw["y"], raw["w"], raw["h"]), (2.0, 4.0, 1.0, 0.5))
 
-    def test_isolate_selected_group_child_prunes_its_siblings(self):
+    def test_isolate_selected_group_child_requires_parent_group(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             target = root / "lecture.pptx"
             isolated = root / "isolated-child.pptx"
             make_fixture_pptx(target)
 
-            isolate_slide_shapes(target, 1, [5], isolated)
-
-            with zipfile.ZipFile(isolated, "r") as archive:
-                slide_xml = ET.fromstring(archive.read("ppt/slides/slide1.xml"))
-            identities = {
-                int(node.get("id")): node.get("name")
-                for node in slide_xml.findall(f".//{{{P}}}cNvPr")
-            }
-
-        self.assertIn(4, identities)
-        self.assertEqual(identities[5], "Diagram Box")
-        self.assertNotIn(6, identities)
-        self.assertNotIn(2, identities)
-        self.assertNotIn(3, identities)
+            with self.assertRaisesRegex(ValueError, "containing group ID"):
+                isolate_slide_shapes(target, 1, [5], isolated)
 
     def test_extract_assets_preserves_alpha_and_deduplicates_usage(self):
         with tempfile.TemporaryDirectory() as tmpdir:
