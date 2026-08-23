@@ -22,6 +22,7 @@ from extract_slide import extract_slide
 from finalize_lecture_notes import finalize_markdown
 from helpers.lecture_assets import (
     add_light_background_underlay,
+    inspect_canvas_risk,
     inspect_light_background_risk,
     remove_edge_background,
     trim_transparent,
@@ -544,6 +545,29 @@ Concept prose.
             self.assertTrue(stats["applied"])
             self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
 
+    def test_detectors_accept_white_filled_circular_illustration(self):
+        image = Image.new("RGBA", (240, 240), (0, 0, 0, 0))
+        drawing = ImageDraw.Draw(image)
+        drawing.ellipse(
+            (12, 12, 227, 227),
+            fill=(250, 250, 250, 255),
+            outline=(64, 64, 64, 255),
+            width=6,
+        )
+        drawing.line((120, 120, 120, 48), fill=(40, 40, 40, 255), width=8)
+        drawing.line((120, 120, 172, 76), fill=(40, 40, 40, 255), width=8)
+        drawing.line((120, 120, 178, 178), fill=(190, 0, 0, 255), width=3)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "clock-face.png"
+            image.save(path)
+            self.assertFalse(inspect_light_background_risk(path)["likely_unreadable_on_white"])
+            self.assertFalse(inspect_canvas_risk(path)["likely_canvas"])
+
+        repaired, stats = add_light_background_underlay(image)
+        self.assertFalse(stats["applied"])
+        self.assertEqual(repaired.tobytes(), image.tobytes())
+
     def test_strict_validator_rejects_bare_white_foreground(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -748,6 +772,41 @@ Concept prose.
 
         self.assertTrue(any(
             "collapses a progressive family" in error
+            for error in validation["errors"]
+        ))
+
+    def test_visual_ledger_rejects_keep_that_discards_failed_component(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "summary.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Analogy summary](lecture-notes-assets/summary.png)"),
+                encoding="utf-8",
+            )
+            ledger = root / "visual-coverage-ledger.md"
+            ledger.write_text(
+                _visual_ledger([
+                    (
+                        "Clock analogy illustration",
+                        "keep",
+                        "Final `summary.png`; the concrete illustration could not pass "
+                        "validation and was rejected, but its idea remains in text.",
+                    ),
+                ]),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertTrue(any(
+            "part of the teaching visual was discarded" in error
             for error in validation["errors"]
         ))
 

@@ -57,7 +57,9 @@ Keep:
 
 A concrete scene remains instructional when it instantiates or disambiguates the
 example, even if its sentence is also transcribed. Do not relabel that scene as
-decoration. For every progressive family, compare the speaker notes with each
+decoration. The same rule applies to a concrete illustration used as an analogy:
+a later equation or textual recap does not replace the illustration. For every
+progressive family, compare the speaker notes with each
 state before choosing the final frame alone. Split limitation/error and
 remedy/result states into separate ledger rows and assets. One final asset is
 enough only when no earlier or intermediate state teaches a distinct point; say
@@ -78,7 +80,7 @@ Use a scratch visual ledger with one row per source slide or exact progressive-b
 
 The source-slide/build-family column is mandatory, and the ledger rows together must account for every selected source slide. Record text-only or decorative slides explicitly as `omit`; group multiple slides only when they are an exact duplicate or one progressive-build family. Do not let an unrelated retained visual or a prose explanation stand in for a distinct scene, analogy, worked visual, diagram, or spatial relationship.
 
-Review every slide and build family. Asset count is not a target. A `retry` remains unresolved until the source visual is faithful or a genuine content-based omission is justified.
+Review every slide and build family. Asset count is not a target. A `retry` remains unresolved until the source visual is faithful or a genuine content-based omission is justified. Never turn a required teaching visual into an omission because extraction or validation failed.
 
 ## Extract visuals
 
@@ -116,7 +118,7 @@ helper failure is an unresolved fidelity failure, not permission to change the
 rendering path. Treat the source deck as immutable: do not repair, rewrite,
 save, or create a modified PPTX copy.
 
-Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills. `prepare_lecture_asset.py` automatically adds a tight contrast underlay only where otherwise-unbacked source-white details would disappear on the white notes page. A faint antialiased or one-pixel outline is not sufficient backing: inspect equations, labels, and thin rules at native size on white. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
+Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills, including a white-filled object such as a clock face when its boundary and teaching details remain visible on the white page. `prepare_lecture_asset.py` automatically adds a tight contrast underlay only where otherwise-unbacked source-white details would disappear on the white notes page. A faint antialiased or one-pixel outline is not sufficient backing: inspect equations, labels, and thin rules at native size on white. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
 
 Keep the source-relative display size. When normal Markdown would enlarge an image, use:
 

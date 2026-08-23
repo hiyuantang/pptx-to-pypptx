@@ -72,6 +72,14 @@ VISUAL_LEDGER_NO_DISTINCT_EARLIER_STATE = re.compile(
     r"(?i)(?:\bno\b.*\b(?:earlier|intermediate)\b.*\bdistinct\b|"
     r"\b(?:earlier|intermediate)\b.*\bno\b.*\bdistinct\b)"
 )
+VISUAL_LEDGER_UNRESOLVED_DISCARD = re.compile(
+    r"(?i)\b(?:could not pass|failed (?:the )?(?:validator|validation)|"
+    r"(?:was|were) (?:rejected|discarded|excluded|omitted)|not retained)\b"
+)
+VISUAL_LEDGER_RESOLVED_REEXPORT = re.compile(
+    r"(?i)\b(?:re-exported|reextracted|re-extracted|resolved|final asset .{0,80}"
+    r"(?:passes|passed))\b"
+)
 IMAGE_BACKGROUND_STYLE = re.compile(
     r"(?i)(?:^|;)\s*background(?:-color|-image)?\s*:"
 )
@@ -627,6 +635,15 @@ def _validate_visual_ledger(
                     f"Visual ledger keep row {index + 1} must record its final asset filename"
                 )
             kept_assets.update(row_assets)
+            if (
+                VISUAL_LEDGER_UNRESOLVED_DISCARD.search(reason)
+                and not VISUAL_LEDGER_RESOLVED_REEXPORT.search(reason)
+            ):
+                errors.append(
+                    f"Visual ledger keep row {index + 1} admits that part of the teaching "
+                    "visual was discarded because of an unresolved technical failure; "
+                    "split it into a retry and resolve the source-faithful asset"
+                )
             if (
                 len(row_slides) > 1
                 and VISUAL_LEDGER_PROGRESSIVE.search(slide_cell)
