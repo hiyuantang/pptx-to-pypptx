@@ -8,11 +8,11 @@ Create learner-facing notes that can replace watching the lecture and opening th
 - `lecture-notes-assets/` containing only final teaching visuals.
 - `lecture-notes.html` when requested, with a white page and the final image bytes embedded so it works offline.
 
-Do not change the source deck or its speaker notes.
+Do not change the source deck or its speaker notes. Do not run `autosync.py`, scaffold, build, repair, rewrite, or create a modified PPTX copy for this workflow.
 
 ## Workflow
 
-1. If this is a generated project, run `autosync.py`, then use its current `out/<name>.pptx`.
+1. Resolve the named source PPTX or an existing generated project's current `out/<name>.pptx`. Record its SHA-256 before work and use that file as-is. If it does not exist, stop instead of creating or repairing a deck.
 2. Extract all speaker notes:
 
    ```bash

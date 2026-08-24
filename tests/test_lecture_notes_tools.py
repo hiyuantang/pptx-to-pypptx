@@ -259,6 +259,19 @@ def make_fixture_pptx(path: Path) -> None:
 
 
 class LectureNotesToolTests(unittest.TestCase):
+    def test_lecture_note_workflow_never_autosyncs_or_rebuilds_source(self):
+        skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+        reference = (ROOT / "references" / "LECTURE_NOTES.md").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("Lecture-note work is read-only", skill)
+        self.assertIn("Do not run `autosync.py`", reference)
+        self.assertNotIn(
+            "If this is a generated project, run `autosync.py`",
+            reference,
+        )
+
     def test_powerpoint_capture_uses_native_png_without_pdf_or_rasterization(self):
         helper_source = (ROOT / "scripts" / "helpers" / "powerpoint.py").read_text(
             encoding="utf-8"

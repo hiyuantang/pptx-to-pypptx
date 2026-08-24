@@ -14,6 +14,7 @@ Replace `<pptx-to-pypptx-dir>` below with the directory that contains this `SKIL
 - **Target & iteration.** The **initial target** is the `.pptx` the user gave you; it is **read-only** — never overwrite, modify, or move it. After the first build the working target becomes **`out/<filename>.pptx`** (unless the user names a different file). Every successful build is archived to `backup/`, so you can edit the `out/` file freely and roll back.
 - **Run the scripts; don't hand-craft XML.** The scripts handle extraction, codegen, and rebuilding. Your job is to pick the right one and act on its reported status. Run them as documented — don't pre-emptively edit, move, rename, or delete files.
 - **Lecture notes are a core output.** For any lecture-note request, read [`references/LECTURE_NOTES.md`](./references/LECTURE_NOTES.md) completely before acting. Follow its source-to-notes content audit, concept-based Markdown structure, complete instructional-visual coverage, PowerPoint-native fidelity, source-relative sizing, `lecture-notes-assets/` contract, optional standalone HTML workflow, and quality gate. The target is a stand-alone replacement for studying the lecture, never a generic summary.
+- **Lecture-note work is read-only.** Use the named PPTX or an existing generated project's current `out/<name>.pptx` exactly as it is. Do not run `autosync.py`, scaffold, build, repair, rewrite, or create a modified deck copy merely to produce notes.
 - **Execute deterministic steps decisively — don't overthink them.** These scripts are deterministic and print an explicit status. Run the right one and act on that line; do **not** re-run "to be sure", re-verify its work, or inspect slides unless the status or the user asks. Trust these success signals and move on:
   - `autosync.py` → `OK` (nothing to do — proceed) · `SYNCED` (code updated — proceed) · `SKIPPED` (do what the message says).
   - `build_deck.py` → `Wrote …` followed by `Validator passed …` and `Recorded round-trip sync state …`.
@@ -68,7 +69,7 @@ my-deck/
 | Command | What it does |
 |---|---|
 | `scaffold.py` | Create the project structure, copy assets, capture the base deck (`lib/base.pptx`: masters/layouts/theme, no slides), capture comment authors into `lib/authors.json`, and auto-detect the footer into `lib/design.py` (`FOOTER_TEXT`). The built deck is named after `<output-dir>`. Does **not** generate slide code or a `pyproject.toml`. |
-| `autosync.py` | **Run this first** on any deck task to fold in PowerPoint edits (see **Auto-sync** below). Detects whether `out/<name>.pptx` changed since the last build/sync and, if a human edited it, regenerates the affected `slides/*.py`. Deck→code only (never rebuilds), mechanical (no TODO review), auto-detects changed slides, and never errors out — a cheap no-op when nothing changed. |
+| `autosync.py` | **Run this first** on deck editing and round-trip tasks, but never for read-only lecture-note generation (see **Auto-sync** below). Detects whether `out/<name>.pptx` changed since the last build/sync and, if a human edited it, regenerates the affected `slides/*.py`. Deck→code only (never rebuilds), mechanical (no TODO review), auto-detects changed slides, and never errors out — a cheap no-op when nothing changed. |
 | `generate_slides.py` | Fully overwrite selected `slides/sNN_*.py` from the target. `--slides` is required (`4` \| `2-5` \| `3,7,9`); there is no `all`. |
 | `sync_slide_numbers.py` | Reserve slots (`--add`) or close gaps (`--delete`) by renaming `slides/s*.py`. Run **before** `generate_slides.py`; only renames/deletes files. Add `--apply` to act (default is a dry run). |
 | `extract_slide.py` | Dump a slide's shape IDs, names, hierarchy, position, size, text, fill, font, z-order, and `[HIDDEN]` state, plus any **PowerPoint comments**. Use `--verbose` for detail and `--json` for machine output. Accepts `all`. |
@@ -162,7 +163,7 @@ Lecture notes are a first-class derivative of the deck, not slide-by-slide speak
 - preserve transparent backgrounds and source-relative image sizes; and
 - deliver validated Markdown plus white-background, byte-embedded standalone HTML when requested.
 
-Do not edit, scaffold, or rebuild the deck merely to create lecture notes. If a generated project is the source, run `autosync.py` first, then work directly from its current output. Use the deterministic source-extraction and validation scripts defined in the reference workflow; reserve agent judgment for prose transformation and teaching-purpose visual selection.
+Do not edit, autosync, scaffold, rebuild, repair, or copy the deck merely to create lecture notes. If a generated project is the source, work directly from its existing current output. Use the deterministic source-extraction and validation scripts defined in the reference workflow; reserve agent judgment for prose transformation and teaching-purpose visual selection.
 
 ### New project (initial migration)
 
@@ -173,9 +174,9 @@ Do not edit, scaffold, or rebuild the deck merely to create lecture notes. If a 
 5. **Check for TODOs** in the generated `slides/s*.py`. No `# TODO` → the deck is done. TODOs → implement them, improve the skill, or flag them to the user.
 6. **Tell the user** they can now edit `out/<name>.pptx` in PowerPoint; next time they ask you to work on the deck you'll run `autosync.py` and pull those edits back into code automatically (they don't have to say which slides changed).
 
-### Auto-sync a PowerPoint edit (run this first)
+### Auto-sync a PowerPoint edit (run this first for deck edits, never lecture notes)
 
-The user may edit `out/<name>.pptx` in PowerPoint between turns. **At the start of any deck task — before you read or regenerate slide code — run `autosync.py`** so the code reflects those edits. It is a cheap no-op when nothing changed, so run it every time:
+The user may edit `out/<name>.pptx` in PowerPoint between turns. **At the start of a deck editing or round-trip task — before you read or regenerate slide code — run `autosync.py`** so the code reflects those edits. Lecture-note generation is read-only and does not run it.
 
 ```bash
 uv run --directory <output-dir> python <pptx-to-pypptx-dir>/scripts/autosync.py \
