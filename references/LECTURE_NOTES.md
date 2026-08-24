@@ -32,18 +32,19 @@ Do not change the source deck or its speaker notes.
 - Speaker notes are the primary narrative source. Slide text and visuals clarify references, notation, and examples.
 - Preserve definitions, motivations, reasoning steps, examples, counterexamples, interpretations, caveats, limitations, and conclusions.
 - Remove only lecturer performance language, quiz mechanics, transcription artifacts, exact repetition, and structural slide labels.
-- Never defend missing explanation with headings, titles, or a shorter word count. Compare narrative words in the source notes with narrative words in the final notes and investigate every material gap.
+- Begin from the complete extracted speaker narrative. Reorganize and lightly edit it for reading, but do not summarize or compress it. Delete only lecturer performance language, quiz mechanics, transcription artifacts, exact repetition, and structural slide labels.
+- Judge completeness claim by claim, not by word count. Raw source/final word counts are diagnostic only: padding cannot repair a missing explanation, and concise wording does not prove one.
 - Do not replace a source enumeration or example with plausible outside knowledge. Preserve the actual named items, numbers, equations, contrasts, and model examples taught in the source. Do not expand a citation, attribution, or claim beyond what the notes and slide state.
 - Do not organize the final document as `Slide 1`, `Slide 2`, and so on. Use meaningful `##` and `###` headings plus a complete nested Table of Contents.
 - Do not add outside facts or silently correct substantive claims unless the user asks.
 
 Build the scratch content ledger from the extracted speaker notes before drafting. Use one row per source slide or contiguous teaching unit:
 
-| Source slide(s) | Teaching unit | Source details | Destination | Disposition | Reason |
+| Source slide(s) | Teaching unit | Source teaching points | Destination | Disposition | Reason |
 |---|---|---|---|---|---|
-| 12-14 | Why bidirectional context matters | 12: exact source phrase<br>13: exact source phrase<br>14: exact source phrase | Bidirectional representations | `retain` | Explained in full. |
+| 12-14 | Why bidirectional context matters | 12: motivation and setup<br>13: limitation of one-way context<br>14: bidirectional resolution and conclusion | Bidirectional representations | `retain` | Every teaching point is present. |
 
-For every slide that has speaker narrative after stage directions are removed, record at least one meaningful exact phrase from that slide as `<slide>: <phrase>`; separate entries with `<br>`. This includes welcomes, roadmaps, transitions, recaps, and conclusions: reorganize them for the learner, but do not drop them. Choose phrases that collectively cover every source-specific named item, enumeration member, numerical value, equation, example, contrast, and concluding claim. Each recorded phrase must appear in both that slide's extracted speaker notes and the final learner-facing narrative. A high final word count does not compensate for substituting different facts. Only a slide with no narrative may be omitted from the content ledger.
+For every slide that has speaker narrative after stage directions are removed, record its complete set of teaching points as `<slide>: <teaching points covered>`; separate entries with `<br>`. This includes welcomes, roadmaps, transitions, recaps, and conclusions: reorganize them for the learner, but do not drop them. Account for every source-specific named item, enumeration member, numerical value, equation, example, contrast, causal explanation, caveat, and concluding claim. Then compare that slide's speaker notes directly with the destination prose. The validator checks that each narrative slide has an account; the agent's source-to-final review determines semantic completeness. Only a slide with no narrative may be omitted from the content ledger.
 
 ## Visual rules
 
@@ -114,15 +115,18 @@ uv run python <skill-dir>/scripts/prepare_lecture_asset.py \
   --target "<deck.pptx>" --slide <slide-number> \
   --shape-ids <id,id,...> \
   --output lecture-notes-assets/<semantic-name>.png \
-  --dpi 300 --padding 20
+  --padding 20
 ```
 
 Use top-level object IDs; when an object is nested, select its containing group ID. Select only the teaching object and its attached labels, arrows, highlights, and callouts. Compare every output with the source slide in PowerPoint. Check font, line breaks, geometry, z-order, crop, effects, and completeness. Inspect it on light, dark, and checkerboard backgrounds.
 
-Use the supplied PowerPoint selection helper directly. Do not substitute
-LibreOffice, full-slide rendering, a slide PDF export, or an ad hoc renderer. A
-helper failure is an unresolved fidelity failure, not permission to change the
-rendering path. Treat the source deck as immutable: do not repair, rewrite,
+If checkerboard review reveals a flat rectangle behind a cutout subject, rerun the same selection with `--remove-flat-backdrop "#RRGGBB"`. This removes only a large connected backdrop component; it does not globally key out matching text or details. Do not use it on photographs, screenshots, or intentional panels.
+
+Use the supplied PowerPoint selection helper directly. It copies the exact
+selection and stores PowerPoint's native transparent PNG bytes; do not insert a PDF,
+LibreOffice, full-slide rendering, or an ad hoc renderer into this path.
+A helper failure is an unresolved fidelity failure, not permission to change
+the rendering path. Treat the source deck as immutable: do not repair, rewrite,
 save, or create a modified PPTX copy.
 
 Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills, including a white-filled object such as a clock face when its boundary and teaching details remain visible on the white page. `prepare_lecture_asset.py` automatically adds tightly localized contrast backing only where otherwise-unbacked source-white details would disappear on the white notes page. If a PowerPoint group arrives as flattened opaque pixels, the same supported path adds a compact halo around the residual foreground while restoring every original source-light pixel exactly; do not write a one-off Pillow repair. A faint antialiased or one-pixel outline is not sufficient backing: inspect equations, labels, and thin rules at native size on white. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
@@ -171,12 +175,12 @@ uv run python <skill-dir>/scripts/validate_lecture_notes.py \
   --report-json <scratch>/validation-report.json
 ```
 
-Use `--allow-opaque` only for a deliberately opaque photograph, screenshot, or intrinsic panel recorded in the visual ledger. Resolve every error and inspect every warning; passing the command is necessary but does not replace visual review.
+Use `--allow-opaque` only for a deliberately opaque photograph, screenshot, or intentional internal panel recorded in the visual ledger. Resolve every error and warning: the command exits nonzero until both lists are empty. Passing it is necessary but does not replace visual review.
 
 Before delivery, confirm:
 
-- all source slides are covered, and every slide with non-stage speaker narrative has an exact anchor in the final prose;
-- every source-detail anchor is present in the matching source note and the final narrative, with no invented replacement details or unsupported expansions;
+- all source slides are covered, and every slide with non-stage speaker narrative has a complete teaching-point account and destination;
+- every teaching claim in each source-note section is present in the destination prose, with no invented replacement details, compression, or unsupported expansion;
 - the visual ledger accounts for every selected source slide and keeps every visually distinct teaching example;
 - the Table of Contents matches the final headings;
 - notation, examples, contrasts, and numerical claims match the source;

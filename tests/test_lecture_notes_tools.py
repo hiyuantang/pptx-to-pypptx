@@ -25,6 +25,7 @@ from helpers.lecture_assets import (
     inspect_canvas_risk,
     inspect_light_background_risk,
     remove_edge_background,
+    remove_large_flat_backdrop,
     trim_transparent,
 )
 from helpers.lecture_shapes import (
@@ -258,6 +259,25 @@ def make_fixture_pptx(path: Path) -> None:
 
 
 class LectureNotesToolTests(unittest.TestCase):
+    def test_powerpoint_capture_uses_native_png_without_pdf_or_rasterization(self):
+        helper_source = (ROOT / "scripts" / "helpers" / "powerpoint.py").read_text(
+            encoding="utf-8"
+        )
+        normalized = helper_source.lower()
+        clipboard_source = (
+            ROOT / "scripts" / "helpers" / "powerpoint_clipboard.swift"
+        ).read_text(encoding="utf-8")
+        clipboard_normalized = clipboard_source.lower()
+
+        self.assertIn("copy shape range", normalized)
+        self.assertIn('"write-png"', normalized)
+        self.assertNotIn("pdf", normalized)
+        self.assertNotIn("pdftocairo", normalized)
+        self.assertIn("nspasteboard.pasteboardtype", clipboard_normalized)
+        self.assertIn('case "write-png"', clipboard_normalized)
+        self.assertNotIn("nsimage", clipboard_normalized)
+        self.assertNotIn("pdf", clipboard_normalized)
+
     def test_extract_notes_directly_from_pptx(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             target = Path(tmpdir) / "lecture.pptx"
@@ -449,6 +469,60 @@ Concept prose.
 
         with self.assertRaisesRegex(ValueError, "Cannot infer a uniform edge background"):
             remove_edge_background(image, tolerance=0)
+
+    def test_remove_large_flat_backdrop_preserves_enclosed_dark_details(self):
+        image = Image.new("RGBA", (400, 300), (0, 0, 0, 0))
+        drawing = ImageDraw.Draw(image)
+        drawing.rectangle((40, 30, 179, 249), fill=(0, 0, 0, 255))
+        drawing.ellipse((70, 60, 149, 219), fill=(236, 190, 92, 255))
+        drawing.ellipse((92, 105, 108, 121), fill=(0, 0, 0, 255))
+
+        result, stats = remove_large_flat_backdrop(
+            image,
+            background=(0, 0, 0),
+            tolerance=0,
+        )
+
+        self.assertEqual(stats["removed_components"], 1)
+        self.assertEqual(result.getpixel((45, 35))[3], 0)
+        self.assertEqual(result.getpixel((100, 112)), (0, 0, 0, 255))
+        self.assertEqual(result.getpixel((100, 160)), (236, 190, 92, 255))
+
+    def test_remove_large_flat_backdrop_keeps_sparse_black_arrow(self):
+        image = Image.new("RGBA", (400, 300), (0, 0, 0, 0))
+        drawing = ImageDraw.Draw(image)
+        drawing.polygon(
+            [(40, 130), (260, 130), (260, 90), (360, 150), (260, 210), (260, 170), (40, 170)],
+            fill=(0, 0, 0, 255),
+        )
+
+        result, stats = remove_large_flat_backdrop(
+            image,
+            background=(0, 0, 0),
+            tolerance=0,
+        )
+
+        self.assertEqual(stats["removed_components"], 0)
+        self.assertEqual(result.tobytes(), image.tobytes())
+
+    def test_remove_large_flat_backdrop_preserves_intentional_black_panel(self):
+        image = Image.new("RGBA", (800, 300), (0, 0, 0, 0))
+        drawing = ImageDraw.Draw(image)
+        drawing.rectangle((30, 25, 179, 274), fill=(0, 0, 0, 255))
+        drawing.ellipse((55, 50, 154, 249), fill=(236, 190, 92, 255))
+        drawing.rectangle((300, 30, 760, 270), fill=(0, 0, 0, 255))
+        drawing.line((340, 220, 700, 70), fill=(255, 255, 255, 255), width=8)
+
+        result, stats = remove_large_flat_backdrop(
+            image,
+            background=(0, 0, 0),
+            tolerance=0,
+        )
+
+        self.assertEqual(stats["removed_components"], 1)
+        self.assertEqual(result.getpixel((35, 30))[3], 0)
+        self.assertEqual(result.getpixel((400, 100)), (0, 0, 0, 255))
+        self.assertEqual(result.getpixel((600, 112)), (255, 255, 255, 255))
 
     def test_background_inference_refuses_transparent_corners(self):
         image = Image.new("RGBA", (5, 5), (0, 0, 0, 0))
@@ -1159,6 +1233,37 @@ Concept prose.
             for error in validation["errors"]
         ))
 
+    def test_visual_ledger_does_not_treat_conceptual_contrast_as_render_failure(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(_lecture_markdown(), encoding="utf-8")
+            ledger = root / "visual-coverage-ledger.md"
+            ledger.write_text(
+                _visual_ledger([
+                    (
+                        "Staged wishlist words",
+                        "omit",
+                        "The recurrent contrast is retained in prose; the source objects "
+                        "introduce no instructional spatial relationship.",
+                    ),
+                ]),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=ledger,
+            )
+
+        self.assertFalse(any(
+            "cites a rendering or extraction failure" in error
+            for error in validation["errors"]
+        ))
+
     def test_visual_ledger_checks_claim_when_candidate_is_reclassified_nonvisual(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -1652,6 +1757,95 @@ Concept prose.
         self.assertEqual(validation["errors"], [])
         self.assertEqual(validation["summary"]["likely_canvas_rasters"], 0)
 
+    def test_strict_transparency_rejects_internal_flat_cutout_backdrop(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            image = Image.new("RGBA", (400, 300), (0, 0, 0, 0))
+            drawing = ImageDraw.Draw(image)
+            drawing.rectangle((40, 30, 179, 249), fill=(0, 0, 0, 255))
+            drawing.ellipse((70, 60, 149, 219), fill=(236, 190, 92, 255))
+            image.save(assets / "cutout.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(_sized_image("cutout.png", "Cutout subject")),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                strict_transparency=True,
+            )
+
+        self.assertTrue(any(
+            "large flat opaque rectangle behind foreground" in error
+            for error in validation["errors"]
+        ))
+        self.assertEqual(validation["summary"]["flat_backdrop_rasters"], 1)
+
+    def test_strict_transparency_finds_cutout_beside_intentional_black_panel(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            image = Image.new("RGBA", (800, 300), (0, 0, 0, 0))
+            drawing = ImageDraw.Draw(image)
+            drawing.rectangle((30, 25, 179, 274), fill=(0, 0, 0, 255))
+            drawing.ellipse((55, 50, 154, 249), fill=(236, 190, 92, 255))
+            drawing.rectangle((300, 30, 760, 270), fill=(0, 0, 0, 255))
+            drawing.line((340, 220, 700, 70), fill=(255, 255, 255, 255), width=8)
+            image.save(assets / "mixed.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(_sized_image("mixed.png", "Cutout and equation panel")),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                strict_transparency=True,
+            )
+
+        self.assertTrue(any(
+            "large flat opaque rectangle behind foreground" in error
+            for error in validation["errors"]
+        ))
+        self.assertEqual(validation["summary"]["flat_backdrop_rasters"], 1)
+
+    def test_strict_transparency_accepts_removed_flat_cutout_backdrop(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            image = Image.new("RGBA", (400, 300), (0, 0, 0, 0))
+            drawing = ImageDraw.Draw(image)
+            drawing.rectangle((40, 30, 179, 249), fill=(0, 0, 0, 255))
+            drawing.ellipse((70, 60, 149, 219), fill=(236, 190, 92, 255))
+            cleaned, stats = remove_large_flat_backdrop(
+                image,
+                background=(0, 0, 0),
+                tolerance=0,
+            )
+            self.assertEqual(stats["removed_components"], 1)
+            cleaned.save(assets / "cutout.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(_sized_image("cutout.png", "Cutout subject")),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                strict_transparency=True,
+            )
+
+        self.assertEqual(validation["errors"], [])
+        self.assertEqual(validation["summary"]["flat_backdrop_rasters"], 0)
+
     def test_strict_transparency_accepts_exact_canvas_allowlist(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -1878,7 +2072,7 @@ Concept prose.
             for error in validation["errors"]
         ))
 
-    def test_source_content_validation_rejects_invented_detail_anchor(self):
+    def test_source_content_validation_accepts_claim_level_paraphrase(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             assets = root / "lecture-notes-assets"
@@ -1906,7 +2100,8 @@ Concept prose.
                 "| Source slide(s) | Teaching unit | Source details | Destination | "
                 "Disposition | Reason |\n"
                 "|---|---|---|---|---|---|\n"
-                "| 1-2 | Power sequence | 1: human power<br>2: fire and wind | "
+                "| 1-2 | Power sequence | 1: centuries of human power<br>"
+                "2: three later engine types | "
                 "Core Concept | retain | Retained. |\n",
                 encoding="utf-8",
             )
@@ -1919,12 +2114,9 @@ Concept prose.
                 content_ledger_path=content_ledger,
             )
 
-        self.assertTrue(any(
-            "is not an exact speaker-note phrase: 'fire and wind'" in error
-            for error in validation["errors"]
-        ))
+        self.assertEqual(validation["errors"], [])
 
-    def test_source_content_validation_rejects_detail_missing_from_final(self):
+    def test_source_content_validation_rejects_missing_teaching_point_account(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             assets = root / "lecture-notes-assets"
@@ -1950,7 +2142,7 @@ Concept prose.
                 "| Source slide(s) | Teaching unit | Source details | Destination | "
                 "Disposition | Reason |\n"
                 "|---|---|---|---|---|---|\n"
-                "| 1-2 | Power sequence | 1: human power<br>2: internal combustion engine | "
+                "| 1-2 | Power sequence | 1: human power | "
                 "Core Concept | retain | Retained. |\n",
                 encoding="utf-8",
             )
@@ -1964,7 +2156,7 @@ Concept prose.
             )
 
         self.assertTrue(any(
-            "missing from the final narrative: 'internal combustion engine'" in error
+            "lacks a teaching-point account for retained speaker-note slide(s): 2" in error
             for error in validation["errors"]
         ))
 
@@ -2025,7 +2217,7 @@ Concept prose.
             validation["errors"],
         )
 
-    def test_source_content_validation_rejects_low_narrative_ratio(self):
+    def test_source_content_validation_records_low_narrative_ratio_without_gating(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             assets = root / "lecture-notes-assets"
@@ -2047,12 +2239,10 @@ Concept prose.
                 content_ledger_path=content_ledger,
             )
 
-        self.assertTrue(any(
-            "Learner-facing narrative is too short" in error
-            for error in validation["errors"]
-        ))
+        self.assertEqual(validation["errors"], [])
+        self.assertLess(validation["summary"]["narrative_ratio"], 1)
 
-    def test_source_content_validation_warns_below_full_word_parity(self):
+    def test_source_content_validation_does_not_treat_word_parity_as_completeness(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             assets = root / "lecture-notes-assets"
@@ -2078,10 +2268,6 @@ Concept prose.
             )
 
         self.assertEqual(validation["errors"], [])
-        self.assertTrue(any(
-            "Learner-facing narrative remains shorter" in warning
-            for warning in validation["warnings"]
-        ))
         self.assertAlmostEqual(validation["summary"]["narrative_ratio"], 0.95)
 
     def test_validator_accepts_complete_nested_table_of_contents(self):

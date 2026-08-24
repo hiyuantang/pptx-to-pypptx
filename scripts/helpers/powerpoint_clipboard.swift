@@ -11,7 +11,7 @@ func fail(_ message: String) -> Never {
 }
 
 guard CommandLine.arguments.count == 3 else {
-    fail("usage: powerpoint_clipboard.swift snapshot|write-pdf|restore <path>")
+    fail("usage: powerpoint_clipboard.swift snapshot|write-png|restore <path>")
 }
 
 let command = CommandLine.arguments[1]
@@ -33,14 +33,16 @@ case "snapshot":
     let encoded = try PropertyListEncoder().encode(PasteboardSnapshot(items: items))
     try encoded.write(to: url, options: Data.WritingOptions.atomic)
 
-case "write-pdf":
+case "write-png":
     let candidates: [NSPasteboard.PasteboardType] = [
-        .pdf,
-        NSPasteboard.PasteboardType("Apple PDF pasteboard type"),
-        NSPasteboard.PasteboardType("com.adobe.pdf"),
+        .png,
+        NSPasteboard.PasteboardType("public.png"),
     ]
     guard let data = candidates.lazy.compactMap({ pasteboard.data(forType: $0) }).first else {
-        fail("PowerPoint clipboard does not contain a PDF representation")
+        fail("PowerPoint clipboard does not contain a native PNG representation")
+    }
+    guard data.starts(with: Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) else {
+        fail("PowerPoint clipboard PNG representation has an invalid signature")
     }
     try data.write(to: url, options: Data.WritingOptions.atomic)
 

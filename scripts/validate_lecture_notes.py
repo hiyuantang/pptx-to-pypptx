@@ -48,10 +48,19 @@ VISUAL_LEDGER_MEDIA = re.compile(
     r"(?i)(?<![-A-Za-z0-9_.])([A-Za-z0-9][A-Za-z0-9_.-]*\.(?:png|jpe?g|gif|webp|svg))"
 )
 VISUAL_LEDGER_RENDER_FAILURE = re.compile(
-    r"(?i)\b(?:powerpoint|render(?:er|ing|ed)?|font substitution|"
-    r"wrapp?(?:ed|ing|s)?|clipp?(?:ed|ing)?|blank|illegible|layout|geometry|"
-    r"extract(?:ion|ed|ing)?|opaque|transparen(?:cy|t)|contrast|foreground|"
-    r"background|white[ -]page|light[ -]page)\b"
+    r"(?i)(?:"
+    r"\b(?:failed|failure|unable|cannot|can't|could not|rejected|broken|unsupported)\b.{0,80}"
+    r"\b(?:powerpoint|render(?:er|ing|ed)?|font substitution|wrapp?(?:ed|ing|s)?|"
+    r"clipp?(?:ed|ing)?|layout|geometry|extract(?:ion|ed|ing)?|opaque|"
+    r"transparen(?:cy|t)|contrast|foreground|background|white[ -]page|"
+    r"light[ -]page)\b|"
+    r"\b(?:powerpoint|render(?:er|ing|ed)?|font substitution|wrapp?(?:ed|ing|s)?|"
+    r"clipp?(?:ed|ing)?|layout|geometry|extract(?:ion|ed|ing)?|opaque|"
+    r"transparen(?:cy|t)|contrast|foreground|background|white[ -]page|"
+    r"light[ -]page)\b.{0,80}"
+    r"\b(?:failed|failure|unable|cannot|can't|could not|rejected|broken|unsupported|"
+    r"unreadable|illegible|wrapped|clipped|blank)\b"
+    r")"
 )
 VISUAL_LEDGER_HIGH_RISK = re.compile(
     r"(?i)\b(?:diagrams?|pipelines?|architectures?|flows?|process(?:es)?|"
@@ -411,15 +420,8 @@ def _source_note_sections(text: str) -> dict[int, str]:
     }
 
 
-def _normalized_detail_text(text: str) -> str:
-    """Normalize source-detail phrases for conservative exact containment checks."""
-    text = unicodedata.normalize("NFKC", html.unescape(text)).lower()
-    text = re.sub(r"[^\w]+", " ", text, flags=re.UNICODE)
-    return re.sub(r"\s+", " ", text).strip()
-
-
 def _content_detail_entries(value: str) -> tuple[list[tuple[int, str]], list[str]]:
-    """Parse ``slide: exact phrase`` entries separated by HTML line breaks."""
+    """Parse ``slide: teaching points`` entries separated by HTML line breaks."""
     stripped = value.strip(" `")
     if stripped.lower() in {"", "-", "—", "–", "n/a", "none"}:
         return [], []
@@ -526,7 +528,6 @@ def _validate_source_and_content(
     source_notes_path: Path,
     content_ledger_path: Path,
     final_text: str,
-    minimum_narrative_ratio: float,
     source_slides_spec: str,
 ) -> tuple[list[str], list[str], dict]:
     errors: list[str] = []
@@ -545,9 +546,6 @@ def _validate_source_and_content(
     source_pptx = Path(source_pptx)
     source_notes_path = Path(source_notes_path)
     content_ledger_path = Path(content_ledger_path)
-    if not 0 < minimum_narrative_ratio <= 1:
-        errors.append("--minimum-narrative-ratio must be greater than 0 and at most 1")
-        return errors, warnings, summary
     if not source_pptx.exists():
         errors.append(f"Source PPTX not found: {source_pptx}")
     else:
@@ -602,7 +600,6 @@ def _validate_source_and_content(
 
     covered_slides: set[int] = set()
     detail_slides: set[int] = set()
-    final_narrative = _normalized_detail_text(_final_narrative_text(final_text))
     if not content_ledger_path.exists():
         errors.append(f"Content coverage ledger not found: {content_ledger_path}")
     else:
@@ -667,44 +664,24 @@ def _validate_source_and_content(
                     for malformed in malformed_entries:
                         errors.append(
                             f"Content ledger row {index + 1} has malformed source detail "
-                            f"{malformed!r}; use '<slide>: <exact speaker-note phrase>' "
+                            f"{malformed!r}; use '<slide>: <teaching points covered>' "
                             "entries separated by <br>"
                         )
                     entry_slides: set[int] = set()
-                    for detail_slide, phrase in entries:
+                    for detail_slide, teaching_points in entries:
                         if detail_slide not in row_slides:
                             errors.append(
                                 f"Content ledger row {index + 1} source detail slide "
                                 f"{detail_slide} is outside its source-slide range"
                             )
                             continue
-                        normalized_phrase = _normalized_detail_text(phrase)
-                        phrase_words = CONTENT_WORD.findall(normalized_phrase)
-                        if len(phrase_words) < 2 or not any(
-                            len(word) >= 4 for word in phrase_words
-                        ):
+                        if not teaching_points.strip():
                             errors.append(
-                                f"Content ledger row {index + 1} source detail for slide "
-                                f"{detail_slide} is too generic: {phrase!r}"
-                            )
-                            continue
-                        source_narrative = _normalized_detail_text(
-                            _source_narrative_text(source_sections.get(detail_slide, ""))
-                        )
-                        if normalized_phrase not in source_narrative:
-                            errors.append(
-                                f"Content ledger row {index + 1} source detail for slide "
-                                f"{detail_slide} is not an exact speaker-note phrase: {phrase!r}"
+                                f"Content ledger row {index + 1} has empty teaching points "
+                                f"for slide {detail_slide}"
                             )
                             continue
                         entry_slides.add(detail_slide)
-                        if normalized_phrase not in final_narrative:
-                            errors.append(
-                                f"Content ledger row {index + 1} verified source detail from "
-                                f"slide {detail_slide} is missing from the final narrative: "
-                                f"{phrase!r}"
-                            )
-                            continue
                         detail_slides.add(detail_slide)
                     expected_detail_slides = {
                         slide
@@ -714,8 +691,8 @@ def _validate_source_and_content(
                     missing_detail_slides = sorted(expected_detail_slides - entry_slides)
                     if missing_detail_slides:
                         errors.append(
-                            f"Content ledger row {index + 1} lacks an exact source-detail "
-                            "anchor for retained speaker-note slide(s): "
+                            f"Content ledger row {index + 1} lacks a teaching-point "
+                            "account for retained speaker-note slide(s): "
                             + ", ".join(map(str, missing_detail_slides))
                         )
                 if not reason:
@@ -751,23 +728,9 @@ def _validate_source_and_content(
 
     source_words = summary["source_narrative_words"]
     final_words = summary["final_narrative_words"]
-    if source_words == 0:
-        errors.append("Source speaker notes contain no narrative words")
-    else:
+    if source_words:
         ratio = final_words / source_words
         summary["narrative_ratio"] = ratio
-        if ratio < minimum_narrative_ratio:
-            errors.append(
-                "Learner-facing narrative is too short relative to the source speaker notes: "
-                f"{final_words}/{source_words} words ({ratio:.1%}); required at least "
-                f"{minimum_narrative_ratio:.1%}"
-            )
-        elif ratio < 1:
-            warnings.append(
-                "Learner-facing narrative remains shorter than the source speaker notes: "
-                f"{final_words}/{source_words} words ({ratio:.1%}); review the content ledger "
-                "for justified omissions"
-            )
     return errors, warnings, summary
 
 
@@ -1009,7 +972,6 @@ def validate_lecture_notes(
     source_pptx: Path | None = None,
     source_notes_path: Path | None = None,
     content_ledger_path: Path | None = None,
-    minimum_narrative_ratio: float = 0.95,
     source_slides_spec: str = "all",
 ) -> dict:
     markdown_path = Path(markdown_path)
@@ -1019,6 +981,7 @@ def validate_lecture_notes(
     linked_files: set[Path] = set()
     opaque_files: set[Path] = set()
     canvas_files: set[Path] = set()
+    flat_backdrop_files: set[Path] = set()
     canvas_details: dict[str, dict] = {}
     light_background_files: set[Path] = set()
     light_background_details: dict[str, dict] = {}
@@ -1131,6 +1094,8 @@ def validate_lecture_notes(
                 canvas_details[relative_path] = canvas_info
                 if canvas_info["likely_canvas"]:
                     canvas_files.add(resolved)
+                if canvas_info.get("likely_internal_flat_backdrop"):
+                    flat_backdrop_files.add(resolved)
             try:
                 light_info = inspect_light_background_risk(resolved)
             except Exception as exc:
@@ -1166,6 +1131,24 @@ def validate_lecture_notes(
                 "Opaque raster asset (inspect whether transparency is appropriate): "
                 f"{path.name}"
             )
+    for path in sorted(flat_backdrop_files):
+        relative_path = path.relative_to(assets_root).as_posix()
+        detail = canvas_details[relative_path]["internal_flat_backdrop"]
+        message = (
+            "Raster contains a large flat opaque rectangle behind foreground inside an "
+            f"otherwise transparent visual: {relative_path} "
+            f"({detail['area_fraction']:.1%} flat pixels in a "
+            f"{detail['bbox_fraction']:.1%} rectangular footprint); regenerate it with "
+            "prepare_lecture_asset.py --remove-flat-backdrop, or use --allow-opaque only "
+            "when the rectangle is an intentional photograph, screenshot, or panel"
+        )
+        if strict_transparency:
+            if relative_path in allowed_opaque_paths:
+                allowed_opaque_used.add(relative_path)
+            else:
+                errors.append(message)
+        else:
+            warnings.append(message)
     if strict_transparency:
         for relative_path in sorted(allowed_opaque_paths - allowed_opaque_used):
             errors.append(
@@ -1235,7 +1218,6 @@ def validate_lecture_notes(
                 source_notes_path=Path(source_notes_path),
                 content_ledger_path=Path(content_ledger_path),
                 final_text=text,
-                minimum_narrative_ratio=minimum_narrative_ratio,
                 source_slides_spec=source_slides_spec,
             )
             errors.extend(source_errors)
@@ -1272,6 +1254,7 @@ def validate_lecture_notes(
             "opaque_rasters": len(opaque_files),
             "allowed_opaque_rasters": len(allowed_opaque_used),
             "likely_canvas_rasters": len(canvas_files),
+            "flat_backdrop_rasters": len(flat_backdrop_files),
             "allowed_canvas_rasters": len(allowed_canvas_used),
             "light_background_risk_rasters": len(light_background_files),
             "toc_links": toc_links,
@@ -1320,8 +1303,9 @@ def main() -> None:
         default=[],
         metavar="ASSET",
         help=(
-            "Allow one intentional opaque raster, as a path relative to --assets-dir; "
-            "repeat for additional screenshots, photos, or intrinsic panels"
+            "Allow one intentional opaque raster or internal opaque panel, as a path "
+            "relative to --assets-dir; repeat for additional screenshots, photos, or "
+            "intrinsic panels"
         ),
     )
     parser.add_argument(
@@ -1360,12 +1344,6 @@ def main() -> None:
         help="Scratch content-coverage ledger accounting for every selected source slide",
     )
     parser.add_argument(
-        "--minimum-narrative-ratio",
-        type=float,
-        default=0.95,
-        help="Minimum final/source narrative word ratio (default: 0.95)",
-    )
-    parser.add_argument(
         "--report-json",
         default=None,
         help="Optional path for the complete machine-readable validation report",
@@ -1384,7 +1362,6 @@ def main() -> None:
         source_pptx=Path(args.source_pptx),
         source_notes_path=Path(args.source_notes),
         content_ledger_path=Path(args.content_ledger),
-        minimum_narrative_ratio=args.minimum_narrative_ratio,
         source_slides_spec=args.source_slides,
     )
     if args.report_json:
@@ -1404,6 +1381,7 @@ def main() -> None:
             f"{summary['opaque_rasters']} opaque raster(s), "
             f"{summary['allowed_opaque_rasters']} explicitly allowed, "
             f"{summary['likely_canvas_rasters']} likely canvas raster(s), "
+            f"{summary['flat_backdrop_rasters']} flat backdrop raster(s), "
             f"{summary['allowed_canvas_rasters']} explicitly allowed, "
             f"{summary['light_background_risk_rasters']} light-page contrast risk(s), "
             f"{summary['toc_links']} TOC link(s), "
@@ -1415,16 +1393,16 @@ def main() -> None:
             f"{summary['source_note_slides']}/{summary['source_selected_slides']} "
             f"source-note slide(s) selected from a {summary['source_slides']}-slide deck, "
             f"{summary['content_ledger_covered_slides']}/{summary['source_selected_slides']} "
-            f"content-ledger slide(s), {summary['content_detail_slides']} verified "
-            f"source-detail slide(s), and {summary['final_narrative_words']}/"
+            f"content-ledger slide(s), {summary['content_detail_slides']} narrative "
+            f"slide(s) with teaching-point accounts, and {summary['final_narrative_words']}/"
             f"{summary['source_narrative_words']} narrative words "
-            f"({summary['narrative_ratio']:.1%})."
+            f"({summary['narrative_ratio']:.1%}, diagnostic only)."
         )
     if args.report_json:
         print(f"Validation report: {Path(args.report_json)}")
-    if result["errors"]:
+    if result["errors"] or result["warnings"]:
         sys.exit(1)
-    print("Lecture notes validation passed.")
+    print("Lecture notes validation passed with no errors or warnings.")
 
 
 if __name__ == "__main__":
