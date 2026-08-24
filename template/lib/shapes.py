@@ -1034,7 +1034,17 @@ def _apply_text_frame(tf, paragraphs, *, font=None, size=None, color=None, bold=
                             p._p.insert(0, math_el)
                     continue
                 run = p.runs[0] if j == 0 and p.runs else p.add_run()
+                # Seed the run from the paragraph's resolved defaults, then let
+                # the run's own props win. PowerPoint does NOT apply
+                # pPr/defRPr to an existing run: it resolves a bare run to the
+                # master default and, on the first open+save, writes that back
+                # as an explicit rPr -- silently flattening the deck's
+                # typography (observed on Session 2: 161 runs forced to 24pt,
+                # 96 text boxes overflowing). Carrying the values on the run's
+                # own rPr survives the round-trip. defRPr is still written, for
+                # the end-paragraph mark and for text typed in later.
                 run_args = {"text": rspec.get("text", "")}
+                run_args.update({k: v for k, v in defaults.items() if k in _RUN_KEYS})
                 for key in _RUN_KEYS:
                     if rspec.get(key) is not None:
                         run_args[key] = rspec[key]
@@ -1043,7 +1053,8 @@ def _apply_text_frame(tf, paragraphs, *, font=None, size=None, color=None, bold=
         else:
             if text != "":
                 run = p.runs[0] if p.runs else p.add_run()
-                _apply_run(run, text)
+                _apply_run(run, text,
+                           **{k: v for k, v in defaults.items() if k in _RUN_KEYS})
                 last_run_el = run._r
 
         # Remove any empty placeholder runs created by python-pptx but not used.
