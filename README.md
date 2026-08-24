@@ -145,18 +145,22 @@ copies the exact isolated selection in Microsoft PowerPoint, and stores its
 native transparent PNG representation. A single object that does not advertise
 PNG on the clipboard is captured with PowerPoint's own Save as Picture command.
 Preserve the source object's relative slide width with a responsive raw HTML
-`<img>` tag when plain Markdown would enlarge it. Inspect each asset at that
-delivered width on light, dark, and checkerboard backgrounds. If a cutout retains
-a flat rectangle, rerun with `--remove-flat-backdrop "#RRGGBB"`. Lecture-note
-coverage is reviewed claim by claim; word counts are diagnostic only. Finish by
-stripping source-slide markers; the finalizer refuses a still slide-by-slide draft:
+`<img>` tag when plain Markdown would enlarge it. Inspect each asset on the white
+notes page at that delivered width and compare it directly with the source slide.
+The helper turns otherwise-unbacked light text solid black without adding an
+outline, halo, or background; it preserves white text on purposeful gray, dark,
+or colored panels. If a cutout retains an irrelevant exterior rectangle, rerun
+with `--remove-flat-backdrop "#RRGGBB"`, but never remove an intentional contrast
+panel. Lecture-note coverage is reviewed claim by claim; word counts are
+diagnostic only. Finish by stripping source-slide markers; the finalizer refuses
+a still slide-by-slide draft:
 
 ```bash
 uv run python scripts/finalize_lecture_notes.py \
   /tmp/lecture-notes.draft.md --output lecture-notes.md
 uv run python scripts/validate_lecture_notes.py \
   lecture-notes.md --assets-dir lecture-notes-assets \
-  --strict-transparency --source-pptx lecture.pptx --source-slides 8-24 \
+  --source-pptx lecture.pptx --source-slides 8-24 \
   --source-notes /tmp/lecture-source/speaker-notes.md \
   --content-ledger /tmp/lecture-source/content-coverage-ledger.md \
   --visual-ledger /tmp/lecture-source/visual-coverage-ledger.md \

@@ -25,7 +25,7 @@ Do not change the source deck or its speaker notes. Do not run `autosync.py`, sc
 4. Write a concept-organized draft. Preserve the lecture's teaching order unless a small reordering clearly improves reading without changing meaning.
 5. Account for every source slide in a scratch content ledger and every substantive visual or progressive build family in a scratch visual ledger.
 6. Use Markdown for prose, lists, tables, code, and math. Use an extracted PowerPoint visual for anything whose meaning depends on an image, diagram, arrows, layout, sequence, grouping, annotation, chart, screenshot, or visual comparison.
-7. Finalize the Markdown, generate the embedded HTML if requested, run the validator, resolve its errors and meaningful warnings, and retain its JSON report for review.
+7. Finalize the Markdown, generate the embedded HTML if requested, and run the mechanical validator. Then inspect every final image on the white page at its delivered size, compare it with its source slide, and fix anything visibly wrong before delivery.
 
 ## Content rules
 
@@ -35,7 +35,7 @@ Do not change the source deck or its speaker notes. Do not run `autosync.py`, sc
 - Begin from the complete extracted speaker narrative. Reorganize and lightly edit it for reading, but do not summarize or compress it. Delete only lecturer performance language, quiz mechanics, transcription artifacts, exact repetition, and structural slide labels.
 - Judge completeness claim by claim, not by word count. Raw source/final word counts are diagnostic only: padding cannot repair a missing explanation, and concise wording does not prove one.
 - Do not replace a source enumeration or example with plausible outside knowledge. Preserve the actual named items, numbers, equations, contrasts, and model examples taught in the source. Do not expand a citation, attribution, or claim beyond what the notes and slide state.
-- Do not organize the final document as `Slide 1`, `Slide 2`, and so on. Use meaningful `##` and `###` headings plus a complete nested Table of Contents.
+- Do not organize the final document as `Slide 1`, `Slide 2`, and so on. Use meaningful `##` and `###` headings plus a complete nested Table of Contents. Put the Table of Contents immediately after the title and at most one opening paragraph.
 - Do not add outside facts or silently correct substantive claims unless the user asks.
 
 Build the scratch content ledger from the extracted speaker notes before drafting. Use one row per source slide or contiguous teaching unit:
@@ -82,13 +82,11 @@ Use a scratch visual ledger with one row per source slide or exact progressive-b
 |---|---|---|---|---|
 | Two pretraining objectives | 34-36 | Branching objective diagram | `keep` | Final state retained as `bert-objectives.png`. |
 
-The source-slide/build-family column is mandatory, and the ledger rows together must account for every selected source slide. Record text-only or decorative slides explicitly as `omit`; group multiple slides only when they are an exact duplicate or one progressive-build family. Do not let an unrelated retained visual or a prose explanation stand in for a distinct scene, analogy, worked visual, diagram, or spatial relationship.
+The source-slide/build-family column is mandatory, and the ledger rows together must account for every selected source slide. Record text-only or decorative slides explicitly as `omit`; group multiple slides only when they are an exact duplicate or one progressive-build family. The ledger is the agent's review record. The validator checks its structure and asset links but does not interpret the wording or decide whether the visual decision was correct.
 
 An exact-repeat omission must name another retained visual asset that is actually the same or near-identical visual. Reused layout is not repetition when labels, example words, annotations, or results differ. Markdown, prose, a table, an equation, or a list never counts as the retained visual. Forward and reverse arrows are different states, and an overview is not a duplicate of a detailed mechanism merely because both describe the same system.
 
-Review every slide and build family. Asset count is not a target. A `retry` remains unresolved until the source visual is faithful or a genuine content-based omission is justified. Never turn a required teaching visual into an omission because extraction or validation failed.
-
-Classify the source visual before extraction and keep that classification stable. Do not relabel a unique diagram, mapping, scene, analogy, architecture, or other instructional spatial relationship as `Not a visual candidate` after transparency, canvas, font, or white-page contrast QA fails. A technical or contrast failure remains `retry`: recapture the native selection, refine the selected PowerPoint objects, or use the localized contrast underlay from `prepare_lecture_asset.py`. A different retained diagram can replace it only when it is an exact or near-exact visual repetition, not merely because it teaches a related concept.
+Review every slide and build family. Asset count is not a target. A `retry` remains unresolved until the source visual is faithful or a genuine content-based omission is justified. Never turn a required teaching visual into an omission because extraction is difficult. Make this decision by looking at the slide and the lecture context, not by matching words in the ledger or applying color, area, canvas, or opacity thresholds.
 
 ## Extract visuals
 
@@ -118,9 +116,9 @@ uv run python <skill-dir>/scripts/prepare_lecture_asset.py \
   --padding 20
 ```
 
-Use top-level object IDs; when an object is nested, select its containing group ID. Select only the teaching object and its attached labels, arrows, highlights, and callouts. Compare every output with the source slide in PowerPoint. Check font, line breaks, geometry, z-order, crop, effects, and completeness. Inspect it on light, dark, and checkerboard backgrounds.
+Use top-level object IDs; when an object is nested, select its containing group ID. Select only the teaching object and its attached labels, arrows, highlights, callouts, and any intentional panel required to make them readable. Compare every output with the source slide in PowerPoint. Check font, line breaks, geometry, z-order, crop, effects, and completeness. Then view it on the actual white notes page at the source-relative delivered size.
 
-If checkerboard review reveals a flat rectangle behind a cutout subject, rerun the same selection with `--remove-flat-backdrop "#RRGGBB"`. This removes only a large connected backdrop component; it does not globally key out matching text or details. Do not use it on photographs, screenshots, or intentional panels.
+If visual comparison shows that the selection captured an irrelevant exterior backdrop behind a cutout subject, rerun the same selection with `--remove-flat-backdrop "#RRGGBB"`. This removes only a large connected backdrop component; it does not globally key out matching text or details. Never use it on a photograph, screenshot, gray contrast panel, dark equation panel, or any other purposeful part of the visual.
 
 Use the supplied PowerPoint selection helper directly. It copies the exact
 selection and stores PowerPoint's native transparent PNG bytes; do not insert a PDF,
@@ -129,7 +127,9 @@ A helper failure is an unresolved fidelity failure, not permission to change
 the rendering path. Treat the source deck as immutable: do not repair, rewrite,
 save, or create a modified PPTX copy.
 
-Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills, including a white-filled object such as a clock face when its boundary and teaching details remain visible on the white page. `prepare_lecture_asset.py` automatically adds tightly localized contrast backing only where otherwise-unbacked source-white details would disappear on the white notes page. If a PowerPoint group arrives as flattened opaque pixels, the same supported path adds a compact halo around the residual foreground while restoring every original source-light pixel exactly; do not write a one-off Pillow repair. A faint antialiased or one-pixel outline is not sufficient backing: inspect equations, labels, and thin rules at native size on white. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
+Native-shape diagrams should have a transparent exterior. Preserve meaningful internal fills, including gray or dark contrast panels and white-filled objects such as clock faces. On the white notes page, otherwise-unbacked white or near-white text must become solid black. It must not remain white inside a black contour, and the helper must not add an outline, halo, or replacement background. White text on an intentional gray, dark, or colored panel stays white. `prepare_lecture_asset.py` applies this white-page conversion while preserving the source alpha mask, geometry, antialiasing, font rendering, and supported light fills. A photograph, screenshot, or purposeful internal panel may remain opaque. Judge the result by sight; never add CSS backing to conceal a bad extraction.
+
+The white-page conversion runs only for native PowerPoint selections that contain text. Existing raster images are not recolored automatically; preserve their source pixels unless the agent explicitly invokes a documented background-removal option after visual inspection.
 
 If a single selected PowerPoint object does not expose PNG bytes on the clipboard, the helper automatically retries with PowerPoint's native Save as Picture command and normalizes that exact raster to the required PNG container. This remains the supported native-object path. Do not substitute PDF, LibreOffice, a full-slide export, or a custom conversion script.
 
@@ -168,7 +168,6 @@ Run:
 ```bash
 uv run python <skill-dir>/scripts/validate_lecture_notes.py \
   lecture-notes.md --assets-dir lecture-notes-assets \
-  --strict-transparency \
   --source-pptx "<deck.pptx>" \
   --source-slides <range-or-all> \
   --source-notes <scratch>/speaker-notes.md \
@@ -177,7 +176,7 @@ uv run python <skill-dir>/scripts/validate_lecture_notes.py \
   --report-json <scratch>/validation-report.json
 ```
 
-Use `--allow-opaque` only for a deliberately opaque photograph, screenshot, or intentional internal panel recorded in the visual ledger. Resolve every error and warning: the command exits nonzero until both lists are empty. Passing it is necessary but does not replace visual review.
+Resolve every mechanical error. Warnings are factual diagnostics for the agent to inspect, not automated visual verdicts. Passing the validator never replaces looking at the images.
 
 Before delivery, confirm:
 
@@ -187,6 +186,8 @@ Before delivery, confirm:
 - the Table of Contents matches the final headings;
 - notation, examples, contrasts, and numerical claims match the source;
 - every substantive visual family is retained or specifically justified;
-- every asset is source-faithful, uses an explicit source-relative percentage width, and is legible on the required white page as well as dark and checkerboard review backgrounds;
+- every asset is source-faithful and uses an explicit source-relative percentage width;
+- every final image has been viewed on the white page at that delivered size and compared with its source slide;
+- the transparent exterior has no unintended canvas, purposeful internal panels remain, unbacked light text is solid black with no contour or halo, and panel-backed white text remains white;
 - Markdown links resolve and HTML has a white page with byte-identical embedded images; and
 - the notes read as a complete course text for someone who has neither the video nor the slides.

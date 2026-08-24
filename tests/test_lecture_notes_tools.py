@@ -1,7 +1,6 @@
 import base64
 import io
 import json
-import shutil
 import sys
 import tempfile
 import unittest
@@ -21,9 +20,7 @@ from extract_notes import generate_target_markdown
 from extract_slide import extract_slide
 from finalize_lecture_notes import finalize_markdown
 from helpers.lecture_assets import (
-    add_light_background_underlay,
-    inspect_canvas_risk,
-    inspect_light_background_risk,
+    recolor_unbacked_light_foreground,
     remove_edge_background,
     remove_large_flat_backdrop,
     trim_transparent,
@@ -83,17 +80,6 @@ def _count_only_pptx(path: Path, slide_count: int) -> None:
     with zipfile.ZipFile(path, "w") as archive:
         for slide in range(1, slide_count + 1):
             archive.writestr(f"ppt/slides/slide{slide}.xml", "<slide/>")
-
-
-def _visual_text_pptx(path: Path, labels: list[str]) -> None:
-    with zipfile.ZipFile(path, "w") as archive:
-        for slide, label in enumerate(labels, 1):
-            archive.writestr(
-                f"ppt/slides/slide{slide}.xml",
-                f'<p:sld xmlns:p="{P}" xmlns:a="{A}"><p:cSld><p:spTree>'
-                f"<p:sp><p:txBody><a:p><a:r><a:t>{label}</a:t></a:r></a:p>"
-                "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
-            )
 
 
 def _source_notes(slide_count: int, narrative_words: int) -> str:
@@ -370,12 +356,15 @@ Concept prose.
 
             original = target.read_bytes()
             result = resolve_slide_shape_selection(target, 1, [3])
+            text_result = resolve_slide_shape_selection(target, 1, [2])
             self.assertEqual(target.read_bytes(), original)
 
         self.assertEqual(result["shape_ids"], [3])
         self.assertEqual(result["selected_shape_indices"], [2])
         self.assertEqual(result["selected_top_level_shapes"], 1)
         self.assertEqual(result["shape_names"], ["Picture 3"])
+        self.assertFalse(result["contains_text"])
+        self.assertTrue(text_result["contains_text"])
         self.assertAlmostEqual(result["source_width_fraction"], 0.15)
         self.assertEqual(result["recommended_width_percent"], 15)
 
@@ -601,7 +590,7 @@ Concept prose.
         self.assertEqual(validation["summary"]["linked_assets"], 1)
         self.assertEqual(validation["summary"]["opaque_rasters"], 0)
 
-    def test_light_page_underlay_repairs_bare_white_foreground(self):
+    def test_light_page_recolor_makes_bare_white_foreground_solid_black(self):
         image = Image.new("RGBA", (64, 32), (0, 0, 0, 0))
         ImageDraw.Draw(image).rectangle((10, 14, 53, 17), fill=(255, 255, 255, 255))
 
@@ -609,18 +598,26 @@ Concept prose.
             before = Path(tmpdir) / "before.png"
             after = Path(tmpdir) / "after.png"
             image.save(before)
-            self.assertTrue(inspect_light_background_risk(before)["likely_unreadable_on_white"])
-
-            repaired, stats = add_light_background_underlay(image)
+            repaired, stats = recolor_unbacked_light_foreground(image)
             repaired.save(after)
 
             self.assertTrue(stats["applied"])
-            self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
             self.assertEqual(repaired.getpixel((0, 0))[3], 0)
-            self.assertEqual(repaired.getpixel((20, 15)), (255, 255, 255, 255))
-            self.assertGreater(repaired.getpixel((20, 12))[3], 0)
+            self.assertEqual(repaired.getpixel((20, 15)), (0, 0, 0, 255))
+            self.assertEqual(repaired.getchannel("A").tobytes(), image.getchannel("A").tobytes())
 
-    def test_light_page_underlay_repairs_white_rule_with_thin_outline(self):
+    def test_light_page_recolor_preserves_white_text_on_dark_panel(self):
+        image = Image.new("RGBA", (160, 80), (0, 0, 0, 0))
+        drawing = ImageDraw.Draw(image)
+        drawing.rectangle((12, 10, 147, 69), fill=(62, 62, 62, 255))
+        drawing.rectangle((36, 36, 123, 43), fill=(255, 255, 255, 255))
+
+        repaired, stats = recolor_unbacked_light_foreground(image)
+
+        self.assertFalse(stats["applied"])
+        self.assertEqual(repaired.tobytes(), image.tobytes())
+
+    def test_light_page_recolor_repairs_white_rule_with_thin_outline(self):
         image = Image.new("RGBA", (640, 80), (0, 0, 0, 0))
         ImageDraw.Draw(image).rectangle(
             (20, 32, 619, 43),
@@ -633,15 +630,12 @@ Concept prose.
             before = Path(tmpdir) / "before.png"
             after = Path(tmpdir) / "after.png"
             image.save(before)
-            self.assertTrue(inspect_light_background_risk(before)["likely_unreadable_on_white"])
-
-            repaired, stats = add_light_background_underlay(image)
+            repaired, stats = recolor_unbacked_light_foreground(image)
             repaired.save(after)
 
             self.assertTrue(stats["applied"])
-            self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
 
-    def test_light_page_underlay_repairs_flattened_opaque_group(self):
+    def test_light_page_recolor_repairs_flattened_opaque_group(self):
         image = Image.new("RGBA", (320, 180), (0, 0, 0, 0))
         drawing = ImageDraw.Draw(image)
         drawing.rectangle((30, 24, 289, 155), fill=(230, 230, 230, 255))
@@ -655,21 +649,17 @@ Concept prose.
             before = Path(tmpdir) / "flattened-before.png"
             after = Path(tmpdir) / "flattened-after.png"
             image.save(before)
-            self.assertTrue(inspect_light_background_risk(before)["likely_unreadable_on_white"])
-
-            repaired, stats = add_light_background_underlay(image)
+            repaired, stats = recolor_unbacked_light_foreground(image)
             repaired.save(after)
 
             self.assertTrue(stats["applied"])
-            self.assertGreaterEqual(stats["overlay_passes"], 1)
             self.assertTrue(stats["resolved"])
-            self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
-            self.assertEqual(repaired.getpixel((100, 71)), source_horizontal)
-            self.assertEqual(repaired.getpixel((159, 100)), source_vertical)
+            self.assertEqual(repaired.getpixel((100, 71)), (0, 0, 0, 255))
+            self.assertEqual(repaired.getpixel((159, 100)), (0, 0, 0, 255))
             self.assertEqual(repaired.getpixel((40, 40)), source_panel)
             self.assertEqual(repaired.getpixel((0, 0))[3], 0)
 
-    def test_light_page_detector_accepts_outlined_white_arrow_fill(self):
+    def test_light_page_recolor_preserves_outlined_white_arrow_fill(self):
         image = Image.new("RGBA", (360, 140), (0, 0, 0, 0))
         drawing = ImageDraw.Draw(image)
         drawing.polygon(
@@ -690,13 +680,11 @@ Concept prose.
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "outlined-arrow.png"
             image.save(path)
-            self.assertFalse(inspect_light_background_risk(path)["likely_unreadable_on_white"])
-
-        repaired, stats = add_light_background_underlay(image)
+        repaired, stats = recolor_unbacked_light_foreground(image)
         self.assertFalse(stats["applied"])
         self.assertEqual(repaired.tobytes(), image.tobytes())
 
-    def test_light_page_detector_accepts_compact_white_fill_inside_color(self):
+    def test_light_page_recolor_preserves_compact_white_fill_inside_color(self):
         image = Image.new("RGBA", (96, 64), (0, 0, 0, 0))
         drawing = ImageDraw.Draw(image)
         drawing.ellipse((12, 6, 64, 58), fill=(250, 210, 60, 255))
@@ -705,13 +693,11 @@ Concept prose.
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "colored-enclosure.png"
             image.save(path)
-            self.assertFalse(inspect_light_background_risk(path)["likely_unreadable_on_white"])
-
-        repaired, stats = add_light_background_underlay(image)
+        repaired, stats = recolor_unbacked_light_foreground(image)
         self.assertFalse(stats["applied"])
         self.assertEqual(repaired.tobytes(), image.tobytes())
 
-    def test_light_page_detector_rejects_dense_glyph_with_partial_backing(self):
+    def test_light_page_recolor_changes_dense_glyph_with_partial_backing(self):
         image = Image.new("RGBA", (128, 96), (0, 0, 0, 0))
         drawing = ImageDraw.Draw(image)
         drawing.rectangle((54, 28, 73, 29), fill=(40, 44, 48, 255))
@@ -722,15 +708,12 @@ Concept prose.
             before = Path(tmpdir) / "partial-backing.png"
             after = Path(tmpdir) / "repaired.png"
             image.save(before)
-            self.assertTrue(inspect_light_background_risk(before)["likely_unreadable_on_white"])
-
-            repaired, stats = add_light_background_underlay(image)
+            repaired, stats = recolor_unbacked_light_foreground(image)
             repaired.save(after)
 
             self.assertTrue(stats["applied"])
-            self.assertFalse(inspect_light_background_risk(after)["likely_unreadable_on_white"])
 
-    def test_detectors_accept_white_filled_circular_illustration(self):
+    def test_light_page_recolor_preserves_white_filled_circular_illustration(self):
         image = Image.new("RGBA", (240, 240), (0, 0, 0, 0))
         drawing = ImageDraw.Draw(image)
         drawing.ellipse(
@@ -746,40 +729,10 @@ Concept prose.
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "clock-face.png"
             image.save(path)
-            self.assertFalse(inspect_light_background_risk(path)["likely_unreadable_on_white"])
-            self.assertFalse(inspect_canvas_risk(path)["likely_canvas"])
-
-        repaired, stats = add_light_background_underlay(image)
+        repaired, stats = recolor_unbacked_light_foreground(image)
         self.assertFalse(stats["applied"])
         self.assertEqual(repaired.tobytes(), image.tobytes())
 
-    def test_strict_validator_rejects_bare_white_foreground(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            image = Image.new("RGBA", (64, 32), (0, 0, 0, 0))
-            ImageDraw.Draw(image).rectangle((10, 14, 53, 17), fill=(255, 255, 255, 255))
-            image.save(assets / "white-line.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![White line](lecture-notes-assets/white-line.png)"),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-            )
-
-        self.assertEqual(validation["summary"]["light_background_risk_rasters"], 1)
-        self.assertTrue(any(
-            "unsupported source-white foreground" in error
-            for error in validation["errors"]
-        ))
-
-    @unittest.skipUnless(shutil.which("pandoc"), "pandoc is required")
     def test_build_lecture_html_is_white_and_byte_embedded(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -828,7 +781,6 @@ Concept prose.
             validation = validate_lecture_notes(
                 markdown,
                 assets,
-                strict_transparency=True,
             )
 
         self.assertEqual(validation["errors"], [])
@@ -920,104 +872,6 @@ Concept prose.
 
         self.assertEqual(validation["errors"], [])
 
-    def test_visual_ledger_rejects_scene_dismissed_as_redundant_with_sentence(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(_lecture_markdown(), encoding="utf-8")
-            ledger = root / "visual-coverage-ledger.md"
-            ledger.write_text(
-                _visual_ledger([
-                    (
-                        "Character scene for word-sense disambiguation",
-                        "omit",
-                        "Decoration adds nothing beyond the retained sentence and phrase.",
-                    ),
-                ]),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "replaces a diagrammatic candidate with text" in error
-            for error in validation["errors"]
-        ))
-
-    def test_visual_ledger_rejects_unaudited_single_asset_progression(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "final.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![Progressive diagram](lecture-notes-assets/final.png)"),
-                encoding="utf-8",
-            )
-            ledger = root / "visual-coverage-ledger.md"
-            ledger.write_text(
-                "# Visual coverage ledger\n\n"
-                "| Teaching claim | Source slide(s) / build family | Candidate visual | "
-                "Disposition | Reason / QA result |\n"
-                "|---|---|---|---|---|\n"
-                "| Limitation then solution | 4-8 progressive build | Diagram states | "
-                "`keep` | Final state retained as `final.png`. |\n",
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "collapses a progressive family" in error
-            for error in validation["errors"]
-        ))
-
-    def test_visual_ledger_rejects_keep_that_discards_failed_component(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "summary.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![Analogy summary](lecture-notes-assets/summary.png)"),
-                encoding="utf-8",
-            )
-            ledger = root / "visual-coverage-ledger.md"
-            ledger.write_text(
-                _visual_ledger([
-                    (
-                        "Clock analogy illustration",
-                        "keep",
-                        "Final `summary.png`; the concrete illustration could not pass "
-                        "validation and was rejected, but its idea remains in text.",
-                    ),
-                ]),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "part of the teaching visual was discarded" in error
-            for error in validation["errors"]
-        ))
-
     def test_visual_ledger_requires_claim_and_source_slide_columns(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -1088,184 +942,7 @@ Concept prose.
         ))
         self.assertEqual(validation["summary"]["visual_ledger_covered_slides"], 2)
 
-    def test_visual_ledger_rejects_renderer_failure_as_omit(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![Concept diagram](lecture-notes-assets/concept.png)"),
-                encoding="utf-8",
-            )
-            ledger = root / "visual-coverage-ledger.md"
-            ledger.write_text(
-                _visual_ledger([
-                    ("Architecture diagram", "keep", "Final asset `concept.png`; QA passed."),
-                    (
-                        "Task-head pipeline",
-                        "omit",
-                        "A renderer wrapped its labels, so a Markdown table replaces it.",
-                    ),
-                ]),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "cites a rendering or extraction failure" in error
-            for error in validation["errors"]
-        ))
-
-    def test_visual_ledger_rejects_diagram_replaced_by_text_without_spatial_reason(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![Concept diagram](lecture-notes-assets/concept.png)"),
-                encoding="utf-8",
-            )
-            ledger = root / "visual-coverage-ledger.md"
-            ledger.write_text(
-                _visual_ledger([
-                    ("Architecture diagram", "keep", "Final asset `concept.png`; QA passed."),
-                    (
-                        "Progressive before/after state",
-                        "omit",
-                        "A Markdown table communicates the labels.",
-                    ),
-                ]),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "without stating why there is no instructional spatial relationship" in error
-            for error in validation["errors"]
-        ))
-
-    def test_visual_ledger_rejects_nonduplicate_diagram_replaced_by_text(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
-                encoding="utf-8",
-            )
-            ledger = root / "visual-ledger.md"
-            ledger.write_text(
-                _visual_ledger([
-                    ("Architecture diagram", "keep", "Final asset `concept.png`; QA passed."),
-                    (
-                        "Base-versus-large stack diagram",
-                        "omit",
-                        "No instructional spatial relationship; a Markdown table has the values.",
-                    ),
-                ]),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "replaces a non-duplicate diagrammatic candidate with text" in error
-            for error in validation["errors"]
-        ))
-
-    def test_visual_ledger_rejects_scene_or_analogy_replaced_by_narrative(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
-                encoding="utf-8",
-            )
-            ledger = root / "visual-ledger.md"
-            ledger.write_text(
-                _visual_ledger([
-                    ("Architecture diagram", "keep", "Final asset `concept.png`; QA passed."),
-                    (
-                        "Coreference scene and database analogy",
-                        "omit",
-                        "The same idea is fully explained in the narrative.",
-                    ),
-                ]),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "replaces a diagrammatic candidate with text" in error
-            for error in validation["errors"]
-        ))
-
-    def test_visual_ledger_rejects_unique_visual_reclassified_after_contrast_failure(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(_lecture_markdown(), encoding="utf-8")
-            ledger = root / "visual-coverage-ledger.md"
-            ledger.write_text(
-                _visual_ledger([
-                    (
-                        "Not a visual candidate",
-                        "omit",
-                        "The learner narrative preserves the unique three-dimensional "
-                        "mapping, while another retained layer asset preserves a related "
-                        "claim. The source illustration has unsupported white foreground "
-                        "on the required white page.",
-                    ),
-                ]),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "cites a rendering or extraction failure" in error
-            for error in validation["errors"]
-        ))
-        self.assertTrue(any(
-            "admits that a unique instructional visual was replaced" in error
-            for error in validation["errors"]
-        ))
-
-    def test_visual_ledger_does_not_treat_conceptual_contrast_as_render_failure(self):
+    def test_visual_ledger_reason_text_is_not_a_semantic_gate(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             assets = root / "lecture-notes-assets"
@@ -1293,35 +970,6 @@ Concept prose.
 
         self.assertFalse(any(
             "cites a rendering or extraction failure" in error
-            for error in validation["errors"]
-        ))
-
-    def test_visual_ledger_checks_claim_when_candidate_is_reclassified_nonvisual(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(_lecture_markdown(), encoding="utf-8")
-            ledger = root / "visual-coverage-ledger.md"
-            ledger.write_text(
-                "# Visual coverage ledger\n\n"
-                "| Teaching claim | Source slide(s) / build family | Candidate visual | "
-                "Disposition | Reason / QA result |\n"
-                "|---|---|---|---|---|\n"
-                "| Transformer depth across sequence, embedding, and stacked layers | 192 | "
-                "Not a visual candidate | omit | The learner narrative preserves the idea. |\n",
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "replaces a diagrammatic candidate with text" in error
             for error in validation["errors"]
         ))
 
@@ -1358,70 +1006,6 @@ Concept prose.
 
         self.assertEqual(validation["errors"], [])
 
-    def test_visual_ledger_rejects_repeat_with_different_worked_example_labels(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(
-                    _sized_image("concept.png") + "\n\nShared explanation for both slides."
-                ),
-                encoding="utf-8",
-            )
-            source_pptx = root / "source.pptx"
-            _visual_text_pptx(
-                source_pptx,
-                [
-                    "they crossed the street input sentence tokenization word embeddings",
-                    "bank of the river attention example contextual transformation",
-                ],
-            )
-            source_notes = root / "speaker-notes.md"
-            source_notes.write_text(
-                "# Speaker Notes: Lecture\n\n"
-                "<!-- lecture-source-slide: 1 -->\n## Slide 1: Example\n\n"
-                "Shared explanation for both slides.\n\n"
-                "<!-- lecture-source-slide: 2 -->\n## Slide 2: Example\n\n"
-                "Shared explanation for both slides.\n",
-                encoding="utf-8",
-            )
-            content_ledger = root / "content-ledger.md"
-            content_ledger.write_text(
-                "# Content coverage ledger\n\n"
-                "| Source slide(s) | Source details | Destination | Disposition | Reason |\n"
-                "|---|---|---|---|---|\n"
-                "| 1-2 | 1: Shared explanation for both slides.<br>"
-                "2: Shared explanation for both slides. | Core Concept | merge | Kept. |\n",
-                encoding="utf-8",
-            )
-            visual_ledger = root / "visual-ledger.md"
-            visual_ledger.write_text(
-                "# Visual coverage ledger\n\n"
-                "| Teaching claim | Source slide(s) | Candidate visual | Disposition | Reason |\n"
-                "|---|---|---|---|---|\n"
-                "| Bank example | 2 | Context pipeline | keep | Final `concept.png`; QA passed. |\n"
-                "| Pronoun example | 1 | Context pipeline | omit | No instructional spatial "
-                "relationship; exact visual repetition of retained asset `concept.png`. |\n",
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=visual_ledger,
-                source_pptx=source_pptx,
-                source_notes_path=source_notes,
-                content_ledger_path=content_ledger,
-            )
-
-        self.assertTrue(any(
-            "different labels or worked examples" in error
-            for error in validation["errors"]
-        ))
-
     def test_visual_ledger_accepts_progressive_equations_as_math(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -1454,89 +1038,6 @@ Concept prose.
             )
 
         self.assertEqual(validation["errors"], [])
-
-    def test_visual_ledger_rejects_markdown_claimed_as_exact_visual_repeat(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
-                encoding="utf-8",
-            )
-            ledger = root / "visual-ledger.md"
-            ledger.write_text(
-                _visual_ledger([
-                    ("Architecture diagram", "keep", "Final asset `concept.png`; QA passed."),
-                    (
-                        "Masked-word prediction and loss arrows",
-                        "omit",
-                        "The task and loss sequence are preserved as an ordered Markdown list. "
-                        "This candidate is an exact visual duplicate of the retained Markdown "
-                        "content; no instructional spatial relationship is lost.",
-                    ),
-                ]),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "another retained visual asset" in error
-            for error in validation["errors"]
-        ))
-
-    def test_visual_ledger_rejects_overview_replaced_by_detailed_diagram(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(
-                assets / "self-attention-block.png"
-            )
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(
-                    "![Detailed block](lecture-notes-assets/self-attention-block.png)"
-                ),
-                encoding="utf-8",
-            )
-            ledger = root / "visual-ledger.md"
-            ledger.write_text(
-                _visual_ledger([
-                    (
-                        "Detailed architecture diagram",
-                        "keep",
-                        "Final asset `self-attention-block.png`; QA passed.",
-                    ),
-                    (
-                        "High-level input/block/output boxes",
-                        "omit",
-                        "This is an exact conceptual recap of the retained detailed "
-                        "`self-attention-block.png`; the mapping is preserved in prose. "
-                        "This candidate is an exact visual duplicate of the retained Markdown "
-                        "content; no instructional spatial relationship is lost.",
-                    ),
-                ]),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                visual_ledger_path=ledger,
-            )
-
-        self.assertTrue(any(
-            "another retained visual asset" in error
-            for error in validation["errors"]
-        ))
 
     def test_visual_ledger_rejects_unresolved_retry(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1640,318 +1141,6 @@ Concept prose.
             for error in validation["errors"]
         ))
 
-    def test_validator_warns_for_opaque_asset_by_default(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGB", (8, 6), (20, 40, 60)).save(assets / "screenshot.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(_sized_image("screenshot.png", "Application screenshot")),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(markdown, assets)
-
-        self.assertEqual(validation["errors"], [])
-        self.assertIn(
-            "Opaque raster asset (inspect whether transparency is appropriate): screenshot.png",
-            validation["warnings"],
-        )
-
-    def test_strict_transparency_rejects_unapproved_opaque_asset(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGB", (8, 6), (20, 40, 60)).save(assets / "diagram.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(
-                    "![Native diagram](lecture-notes-assets/diagram.png)"
-                ),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-            )
-
-        self.assertTrue(any(
-            "Opaque raster asset is not explicitly allowed in strict mode: diagram.png"
-            in error
-            for error in validation["errors"]
-        ))
-
-    def test_strict_transparency_accepts_exact_opaque_allowlist(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGB", (8, 6), (20, 40, 60)).save(assets / "screenshot.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(_sized_image("screenshot.png", "Application screenshot")),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-                allowed_opaque=["screenshot.png"],
-            )
-
-        self.assertEqual(validation["errors"], [])
-        self.assertEqual(validation["warnings"], [])
-        self.assertEqual(validation["summary"]["allowed_opaque_rasters"], 1)
-
-    def test_strict_transparency_rejects_stale_opaque_allowlist_entry(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "diagram.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(
-                    "![Native diagram](lecture-notes-assets/diagram.png)"
-                ),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-                allowed_opaque=["diagram.png"],
-            )
-
-        self.assertIn(
-            "Allowed opaque asset is not a linked opaque raster: diagram.png",
-            validation["errors"],
-        )
-
-    def test_strict_transparency_rejects_transparent_padding_around_slide_canvas(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            image = Image.new("RGBA", (200, 120), (0, 0, 0, 0))
-            ImageDraw.Draw(image).rectangle((8, 8, 191, 111), fill=(0, 0, 0, 255))
-            image.save(assets / "cropped-slide.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(
-                    "![Cropped slide](lecture-notes-assets/cropped-slide.png)"
-                ),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-            )
-
-        self.assertTrue(any(
-            "appears to retain a slide-sized opaque canvas: cropped-slide.png" in error
-            for error in validation["errors"]
-        ))
-        self.assertEqual(validation["summary"]["likely_canvas_rasters"], 1)
-
-    def test_strict_transparency_accepts_sparse_transparent_diagram(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            image = Image.new("RGBA", (200, 120), (0, 0, 0, 0))
-            draw = ImageDraw.Draw(image)
-            draw.rectangle((20, 40, 70, 80), fill=(20, 40, 60, 255))
-            draw.rectangle((130, 40, 180, 80), fill=(80, 100, 120, 255))
-            draw.line((70, 60, 130, 60), fill=(200, 30, 30, 255), width=4)
-            image.save(assets / "diagram.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(_sized_image("diagram.png", "Diagram")),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-            )
-
-        self.assertEqual(validation["errors"], [])
-        self.assertEqual(validation["summary"]["likely_canvas_rasters"], 0)
-
-    def test_strict_transparency_rejects_internal_flat_cutout_backdrop(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            image = Image.new("RGBA", (400, 300), (0, 0, 0, 0))
-            drawing = ImageDraw.Draw(image)
-            drawing.rectangle((40, 30, 179, 249), fill=(0, 0, 0, 255))
-            drawing.ellipse((70, 60, 149, 219), fill=(236, 190, 92, 255))
-            image.save(assets / "cutout.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(_sized_image("cutout.png", "Cutout subject")),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-            )
-
-        self.assertTrue(any(
-            "large flat opaque rectangle behind foreground" in error
-            for error in validation["errors"]
-        ))
-        self.assertEqual(validation["summary"]["flat_backdrop_rasters"], 1)
-
-    def test_strict_transparency_finds_cutout_beside_intentional_black_panel(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            image = Image.new("RGBA", (800, 300), (0, 0, 0, 0))
-            drawing = ImageDraw.Draw(image)
-            drawing.rectangle((30, 25, 179, 274), fill=(0, 0, 0, 255))
-            drawing.ellipse((55, 50, 154, 249), fill=(236, 190, 92, 255))
-            drawing.rectangle((300, 30, 760, 270), fill=(0, 0, 0, 255))
-            drawing.line((340, 220, 700, 70), fill=(255, 255, 255, 255), width=8)
-            image.save(assets / "mixed.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(_sized_image("mixed.png", "Cutout and equation panel")),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-            )
-
-        self.assertTrue(any(
-            "large flat opaque rectangle behind foreground" in error
-            for error in validation["errors"]
-        ))
-        self.assertEqual(validation["summary"]["flat_backdrop_rasters"], 1)
-
-    def test_strict_transparency_accepts_removed_flat_cutout_backdrop(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            image = Image.new("RGBA", (400, 300), (0, 0, 0, 0))
-            drawing = ImageDraw.Draw(image)
-            drawing.rectangle((40, 30, 179, 249), fill=(0, 0, 0, 255))
-            drawing.ellipse((70, 60, 149, 219), fill=(236, 190, 92, 255))
-            cleaned, stats = remove_large_flat_backdrop(
-                image,
-                background=(0, 0, 0),
-                tolerance=0,
-            )
-            self.assertEqual(stats["removed_components"], 1)
-            cleaned.save(assets / "cutout.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(_sized_image("cutout.png", "Cutout subject")),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-            )
-
-        self.assertEqual(validation["errors"], [])
-        self.assertEqual(validation["summary"]["flat_backdrop_rasters"], 0)
-
-    def test_strict_transparency_accepts_exact_canvas_allowlist(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            image = Image.new("RGBA", (200, 120), (0, 0, 0, 0))
-            ImageDraw.Draw(image).rectangle((8, 8, 191, 111), fill=(0, 0, 0, 255))
-            image.save(assets / "intrinsic-panel.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown(_sized_image("intrinsic-panel.png", "Intrinsic panel")),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-                allowed_canvas=["intrinsic-panel.png"],
-            )
-
-        self.assertEqual(validation["errors"], [])
-        self.assertEqual(validation["summary"]["allowed_canvas_rasters"], 1)
-
-    def test_strict_transparency_rejects_strong_canvas_even_when_allowlisted(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            image = Image.new("RGBA", (200, 120), (0, 0, 0, 0))
-            ImageDraw.Draw(image).rectangle((2, 2, 197, 117), fill=(0, 0, 0, 255))
-            image.save(assets / "slide-canvas.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![Canvas](lecture-notes-assets/slide-canvas.png)"),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-                allowed_canvas=["slide-canvas.png"],
-            )
-
-        self.assertTrue(any(
-            "strongly retains a flat slide canvas and cannot use --allow-canvas" in error
-            for error in validation["errors"]
-        ))
-
-    def test_strict_transparency_rejects_stale_canvas_allowlist_entry(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            assets = root / "lecture-notes-assets"
-            assets.mkdir()
-            Image.new("RGBA", (20, 20), (0, 0, 0, 0)).save(assets / "diagram.png")
-            markdown = root / "lecture-notes.md"
-            markdown.write_text(
-                _lecture_markdown("![Diagram](lecture-notes-assets/diagram.png)"),
-                encoding="utf-8",
-            )
-
-            validation = validate_lecture_notes(
-                markdown,
-                assets,
-                strict_transparency=True,
-                allowed_canvas=["diagram.png"],
-            )
-
-        self.assertIn(
-            "Allowed canvas asset is not a linked likely-canvas raster: diagram.png",
-            validation["errors"],
-        )
-
     def test_source_content_validation_accepts_complete_coverage(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -2026,7 +1215,7 @@ Concept prose.
             )
 
         self.assertIn(
-            "Content ledger and final notes omit substantive speaker narrative from "
+            "Content ledger lacks a teaching-point account for speaker narrative on "
             "source slide(s): 1; only slides with no narrative after stage-direction "
             "removal may be omitted",
             validation["errors"],

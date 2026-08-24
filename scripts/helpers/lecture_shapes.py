@@ -72,7 +72,7 @@ def _shape_box(element: ET.Element) -> tuple[int, int, int, int] | None:
 
 
 def _shape_inventory(sp_tree: ET.Element) -> dict[int, dict]:
-    """Return selectable top-level shape IDs, names, indexes, and geometry."""
+    """Return selectable top-level shape IDs and mechanical shape metadata."""
     inventory: dict[int, dict] = {}
     shape_index = 0
     for element in list(sp_tree):
@@ -84,7 +84,15 @@ def _shape_inventory(sp_tree: ET.Element) -> dict[int, dict]:
             shape_id, name = identity
             inventory.setdefault(
                 shape_id,
-                {"name": name, "index": shape_index, "box": _shape_box(element)},
+                {
+                    "name": name,
+                    "index": shape_index,
+                    "box": _shape_box(element),
+                    "contains_text": any(
+                        (node.text or "").strip()
+                        for node in element.iter(f"{{{A}}}t")
+                    ),
+                },
             )
     return inventory
 
@@ -176,7 +184,12 @@ def resolve_slide_shape_selection(
         "slide": slide,
         "shape_ids": shape_ids,
         "shape_names": [inventory[shape_id]["name"] for shape_id in shape_ids],
-        "selected_shape_indices": [inventory[shape_id]["index"] for shape_id in shape_ids],
+        "selected_shape_indices": [
+            inventory[shape_id]["index"] for shape_id in shape_ids
+        ],
         "selected_top_level_shapes": len(shape_ids),
+        "contains_text": any(
+            inventory[shape_id]["contains_text"] for shape_id in shape_ids
+        ),
         **_selection_geometry(inventory, shape_ids, slide_size),
     }
