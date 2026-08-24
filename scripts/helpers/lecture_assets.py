@@ -222,38 +222,23 @@ def _unsupported_light_foreground_mask(
     return Image.frombytes("L", (width, height), bytes(unsupported_pixels))
 
 
-def inspect_light_background_risk(path: Path) -> dict:
-    """Detect source-white foreground that would disappear on a white page."""
-    with Image.open(path) as original:
-        original.seek(0)
-        rgba = original.convert("RGBA")
-    mask = _unsupported_light_foreground_mask(rgba)
-    pixels = mask.histogram()[255]
-    total = rgba.width * rgba.height
-    threshold = max(16, round(total * 0.00002))
-    return {
-        "unsupported_light_pixels": pixels,
-        "unsupported_light_fraction": pixels / total,
-        "risk_threshold_pixels": threshold,
-        "likely_unreadable_on_white": pixels >= threshold,
-    }
-
-
-def add_light_background_underlay(
+def recolor_unbacked_light_foreground(
     image: Image.Image,
     *,
-    underlay_color: tuple[int, int, int] = (32, 36, 38),
+    replacement: tuple[int, int, int] = (0, 0, 0),
 ) -> tuple[Image.Image, dict]:
-    """Add a tight dark underlay only behind unsupported white foreground.
+    """Make otherwise-unbacked light foreground solid on a white notes page.
 
-    The source-light pixels remain unchanged. The normal path adds pixels only
-    in transparent room behind otherwise unbacked white text or lines. Some
-    PowerPoint groups arrive as flattened opaque pixels, so backing behind the
-    raster cannot reach the foreground; for those residual components, add a
-    compact dark halo in the flattened layer and restore every original
-    source-light pixel exactly. Both paths preserve a transparent exterior and
-    keep the asset legible on white, dark, and checkerboard review pages.
+    PowerPoint text and lines authored for a dark slide often arrive white on a
+    transparent exterior. Recolor only those unsupported light pixels to solid
+    black while preserving their alpha, geometry, and antialiasing. Light text
+    on an intentional dark or colored panel and enclosed white illustration
+    fills remain unchanged. No outline, halo, or new opaque pixel is added.
     """
+    if len(replacement) != 3 or any(
+        not 0 <= channel <= 255 for channel in replacement
+    ):
+        raise ValueError("Replacement must be an RGB tuple with values from 0 to 255")
     rgba = image.convert("RGBA")
     radius = max(2, min(6, round(min(rgba.size) / 500)))
     unsupported = _unsupported_light_foreground_mask(
@@ -261,355 +246,38 @@ def add_light_background_underlay(
         support_radius=radius,
     )
     source_pixels = unsupported.histogram()[255]
-    total = rgba.width * rgba.height
-    threshold = max(16, round(total * 0.00002))
-    if source_pixels < threshold:
+    if source_pixels == 0:
         return rgba, {
             "applied": False,
             "source_light_pixels": source_pixels,
-            "underlay_pixels": 0,
-            "underlay_fraction": 0.0,
-            "radius": radius,
-            "overlay_passes": 0,
-            "overlay_pixels": 0,
+            "recolored_pixels": 0,
             "remaining_light_pixels": source_pixels,
-            "risk_threshold_pixels": threshold,
             "resolved": True,
         }
 
-    kernel = radius * 2 + 1
-    underlay_alpha = unsupported.filter(ImageFilter.MaxFilter(kernel))
-    existing_alpha = rgba.getchannel("A")
-    transparent_room = ImageChops.invert(existing_alpha)
-    added_alpha = ImageChops.multiply(underlay_alpha, transparent_room)
-    underlay_pixels = sum(count for value, count in enumerate(added_alpha.histogram()) if value)
+    source_alpha = rgba.getchannel("A").tobytes()
+    pixels = rgba.load()
+    mask = unsupported.tobytes()
+    recolored = 0
+    for index, enabled in enumerate(mask):
+        if not enabled:
+            continue
+        x = index % rgba.width
+        y = index // rgba.width
+        _, _, _, alpha = pixels[x, y]
+        pixels[x, y] = (*replacement, alpha)
+        recolored += 1
+    if rgba.getchannel("A").tobytes() != source_alpha:
+        raise RuntimeError("White-page recoloring changed source alpha")
 
-    backing = Image.new("RGBA", rgba.size, (*underlay_color, 0))
-    backing.putalpha(underlay_alpha)
-    result = Image.alpha_composite(backing, rgba)
-
-    source_light = _light_neutral_visible_mask(rgba)
-    overlay_radius = max(radius * 2, min(12, round(min(rgba.size) / 180)))
-    overlay_kernel = overlay_radius * 2 + 1
-    overlay_passes = 0
-    overlay_pixels = 0
-    remaining = _unsupported_light_foreground_mask(result).histogram()[255]
-    for _ in range(3):
-        if remaining < threshold:
-            break
-        residual = _unsupported_light_foreground_mask(result)
-        halo = residual.filter(ImageFilter.MaxFilter(overlay_kernel))
-        overlay_alpha = ImageChops.multiply(halo, ImageChops.invert(source_light))
-        overlay_pixels += sum(
-            count for value, count in enumerate(overlay_alpha.histogram()) if value
-        )
-        overlay = Image.new("RGBA", rgba.size, (*underlay_color, 0))
-        overlay.putalpha(overlay_alpha)
-        result = Image.alpha_composite(result, overlay)
-        # Never let a fallback halo recolor a source-white glyph, line, arrow,
-        # or intentional fill. Always restore from the original native export,
-        # not from the output of the previous repair pass.
-        result = Image.composite(rgba, result, source_light)
-        overlay_passes += 1
-        remaining = _unsupported_light_foreground_mask(result).histogram()[255]
-
-    return result, {
+    remaining = _unsupported_light_foreground_mask(rgba).histogram()[255]
+    return rgba, {
         "applied": True,
         "source_light_pixels": source_pixels,
-        "underlay_pixels": underlay_pixels,
-        "underlay_fraction": underlay_pixels / total,
-        "radius": radius,
-        "color": "#" + "".join(f"{channel:02x}" for channel in underlay_color),
-        "overlay_passes": overlay_passes,
-        "overlay_pixels": overlay_pixels,
+        "recolored_pixels": recolored,
+        "replacement": "#" + "".join(f"{channel:02x}" for channel in replacement),
         "remaining_light_pixels": remaining,
-        "risk_threshold_pixels": threshold,
-        "resolved": remaining < threshold,
-    }
-
-
-def _largest_component(
-    mask: bytearray,
-    width: int,
-    height: int,
-    *,
-    coverage_mask: bytearray | None = None,
-) -> dict:
-    """Return geometry for the largest 8-connected component in ``mask``."""
-    seen = bytearray(width * height)
-    best = {
-        "pixels": 0,
-        "area_fraction": 0.0,
-        "bbox_fraction": 0.0,
-        "bbox_density": 0.0,
-        "coverage_density": 0.0,
-        "width_fraction": 0.0,
-        "height_fraction": 0.0,
-        "bbox": [0, 0, 0, 0],
-    }
-    for start, enabled in enumerate(mask):
-        if not enabled or seen[start]:
-            continue
-        seen[start] = 1
-        queue = deque([start])
-        pixels = 0
-        start_y, start_x = divmod(start, width)
-        min_x = max_x = start_x
-        min_y = max_y = start_y
-        while queue:
-            position = queue.popleft()
-            y, x = divmod(position, width)
-            pixels += 1
-            min_x = min(min_x, x)
-            max_x = max(max_x, x)
-            min_y = min(min_y, y)
-            max_y = max(max_y, y)
-            for neighbor_y in range(max(0, y - 1), min(height, y + 2)):
-                row = neighbor_y * width
-                for neighbor_x in range(max(0, x - 1), min(width, x + 2)):
-                    neighbor = row + neighbor_x
-                    if mask[neighbor] and not seen[neighbor]:
-                        seen[neighbor] = 1
-                        queue.append(neighbor)
-        if pixels > best["pixels"]:
-            bbox_width = max_x - min_x + 1
-            bbox_height = max_y - min_y + 1
-            total = width * height
-            coverage_pixels = 0
-            if coverage_mask is not None:
-                for y in range(min_y, max_y + 1):
-                    row = y * width
-                    coverage_pixels += sum(
-                        coverage_mask[row + x] for x in range(min_x, max_x + 1)
-                    )
-            best = {
-                "pixels": pixels,
-                "area_fraction": pixels / total,
-                "bbox_fraction": bbox_width * bbox_height / total,
-                "bbox_density": pixels / (bbox_width * bbox_height),
-                "coverage_density": (
-                    coverage_pixels / (bbox_width * bbox_height)
-                    if coverage_mask is not None
-                    else 0.0
-                ),
-                "width_fraction": bbox_width / width,
-                "height_fraction": bbox_height / height,
-                "bbox": [min_x, min_y, max_x + 1, max_y + 1],
-            }
-    return best
-
-
-def _largest_cutout_backdrop_component(
-    mask: bytearray,
-    width: int,
-    height: int,
-    *,
-    opaque: bytearray,
-) -> dict | None:
-    """Return the largest flat component shaped like a cutout-image backdrop."""
-    seen = bytearray(width * height)
-    total = width * height
-    best: dict | None = None
-    for start, enabled in enumerate(mask):
-        if not enabled or seen[start]:
-            continue
-        seen[start] = 1
-        queue = deque([start])
-        pixels = 0
-        start_y, start_x = divmod(start, width)
-        min_x = max_x = start_x
-        min_y = max_y = start_y
-        while queue:
-            position = queue.popleft()
-            y, x = divmod(position, width)
-            pixels += 1
-            min_x = min(min_x, x)
-            max_x = max(max_x, x)
-            min_y = min(min_y, y)
-            max_y = max(max_y, y)
-            for neighbor_y in range(max(0, y - 1), min(height, y + 2)):
-                row = neighbor_y * width
-                for neighbor_x in range(max(0, x - 1), min(width, x + 2)):
-                    neighbor = row + neighbor_x
-                    if mask[neighbor] and not seen[neighbor]:
-                        seen[neighbor] = 1
-                        queue.append(neighbor)
-
-        bbox_width = max_x - min_x + 1
-        bbox_height = max_y - min_y + 1
-        bbox_area = bbox_width * bbox_height
-        coverage_pixels = 0
-        for y in range(min_y, max_y + 1):
-            row = y * width
-            coverage_pixels += sum(opaque[row + x] for x in range(min_x, max_x + 1))
-        component = {
-            "pixels": pixels,
-            "area_fraction": pixels / total,
-            "bbox_fraction": bbox_area / total,
-            "bbox_density": pixels / bbox_area,
-            "coverage_density": coverage_pixels / bbox_area,
-            "width_fraction": bbox_width / width,
-            "height_fraction": bbox_height / height,
-            "bbox": [min_x, min_y, max_x + 1, max_y + 1],
-        }
-        if not (
-            component["area_fraction"] >= 0.005
-            and component["bbox_fraction"] >= 0.01
-            and component["bbox_fraction"] < 0.65
-            and component["width_fraction"] >= 0.06
-            and component["height_fraction"] >= 0.08
-            and component["coverage_density"] >= 0.92
-            and 0.15 <= component["bbox_density"] <= 0.70
-        ):
-            continue
-        if best is None or component["pixels"] > best["pixels"]:
-            best = component
-    return best
-
-
-def inspect_canvas_risk(path: Path) -> dict:
-    """Detect a slide-sized flat canvas hidden inside a transparent raster.
-
-    The check works on a small thumbnail. It looks for large connected black,
-    white, or quantized flat-color regions whose bounding boxes span most of the
-    image. This catches the common failure mode where transparent padding is
-    added around an otherwise opaque crop of a PowerPoint slide.
-    """
-    with Image.open(path) as original:
-        original.seek(0)
-        image = original.convert("RGBA")
-        alpha_min, alpha_max = image.getchannel("A").getextrema()
-        sample = image.copy()
-    resampling = getattr(Image, "Resampling", Image)
-    sample.thumbnail((360, 240), resampling.LANCZOS)
-    width, height = sample.size
-    pixel_data = (
-        sample.get_flattened_data()
-        if hasattr(sample, "get_flattened_data")
-        else sample.getdata()
-    )
-    pixels = list(pixel_data)
-    total = width * height
-    opaque = bytearray(alpha >= 245 for _, _, _, alpha in pixels)
-    opaque_component = _largest_component(opaque, width, height)
-
-    black_mask = bytearray(
-        is_opaque and max(red, green, blue) <= 28
-        for is_opaque, (red, green, blue, _) in zip(opaque, pixels)
-    )
-    white_mask = bytearray(
-        is_opaque and min(red, green, blue) >= 242
-        for is_opaque, (red, green, blue, _) in zip(opaque, pixels)
-    )
-    black = _largest_component(
-        black_mask,
-        width,
-        height,
-        coverage_mask=opaque,
-    )
-    white = _largest_component(
-        white_mask,
-        width,
-        height,
-        coverage_mask=opaque,
-    )
-
-    color_counts: dict[int, int] = {}
-    packed_colors: list[int] = []
-    for is_opaque, (red, green, blue, _) in zip(opaque, pixels):
-        packed = (red // 16) * 256 + (green // 16) * 16 + blue // 16
-        packed_colors.append(packed)
-        if is_opaque:
-            color_counts[packed] = color_counts.get(packed, 0) + 1
-    ranked = sorted(color_counts, key=color_counts.get, reverse=True)[:12]
-    flat_components = []
-    for packed in ranked:
-        component = _largest_component(
-            bytearray(
-                is_opaque and color == packed
-                for is_opaque, color in zip(opaque, packed_colors)
-            ),
-            width,
-            height,
-            coverage_mask=opaque,
-        )
-        red = packed // 256
-        green = (packed // 16) % 16
-        blue = packed % 16
-        component["color_bin"] = [red * 16 + 8, green * 16 + 8, blue * 16 + 8]
-        flat_components.append(component)
-    flat_components.sort(key=lambda item: item["bbox_fraction"], reverse=True)
-    flat_components = flat_components[:5]
-
-    footprint_score = (
-        opaque_component["bbox_fraction"]
-        if opaque_component["area_fraction"] >= 0.25
-        and opaque_component["width_fraction"] >= 0.65
-        and opaque_component["height_fraction"] >= 0.65
-        and opaque_component["bbox_density"] >= 0.90
-        else 0.0
-    )
-    canvas_score = max(
-        footprint_score,
-        black["bbox_fraction"]
-        if black["area_fraction"] >= 0.08 and black["bbox_density"] >= 0.84
-        else 0.0,
-        white["bbox_fraction"]
-        if white["area_fraction"] >= 0.08 and white["bbox_density"] >= 0.84
-        else 0.0,
-        max(
-            (
-                component["bbox_fraction"]
-                for component in flat_components
-                if component["area_fraction"] >= 0.08
-                and component["width_fraction"] >= 0.65
-                and component["height_fraction"] >= 0.65
-                and component["bbox_density"] >= 0.84
-            ),
-            default=0.0,
-        ),
-    )
-    clear_fraction = sum(alpha == 0 for _, _, _, alpha in pixels) / total
-    largest_flat_area = max(
-        black["area_fraction"],
-        white["area_fraction"],
-        max(
-            (component["area_fraction"] for component in flat_components),
-            default=0.0,
-        ),
-    )
-    # Internal cutout failures observed in PowerPoint are opaque near-black
-    # picture backdrops. Inspect every component so a legitimate black equation
-    # panel does not hide a smaller cutout failure elsewhere in the same asset.
-    internal_flat_backdrop = _largest_cutout_backdrop_component(
-        black_mask,
-        width,
-        height,
-        opaque=opaque,
-    )
-    strong_canvas = (
-        canvas_score >= 0.80
-        and largest_flat_area >= 0.25
-        and clear_fraction <= 0.15
-    )
-    return {
-        "sample_width": width,
-        "sample_height": height,
-        "alpha_min": alpha_min,
-        "alpha_max": alpha_max,
-        "clear_fraction": clear_fraction,
-        "canvas_score": canvas_score,
-        "largest_flat_area_fraction": largest_flat_area,
-        "largest_opaque_component": opaque_component,
-        "largest_black_component": black,
-        "largest_white_component": white,
-        "dominant_flat_components": flat_components,
-        "internal_flat_backdrop": internal_flat_backdrop,
-        "likely_internal_flat_backdrop": bool(
-            internal_flat_backdrop and clear_fraction >= 0.15
-        ),
-        "likely_canvas": canvas_score >= 0.45 or (alpha_min == 255 and alpha_max == 255),
-        "strong_canvas": strong_canvas,
+        "resolved": remaining == 0,
     }
 
 

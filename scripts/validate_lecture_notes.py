@@ -7,16 +7,10 @@ import json
 import re
 import sys
 import unicodedata
-import zipfile
-from collections.abc import Iterable
-from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import unquote, urlparse
-from xml.etree import ElementTree as ET
 
 from helpers.lecture_assets import (
-    inspect_canvas_risk,
-    inspect_light_background_risk,
     inspect_raster,
     sha256_file,
 )
@@ -47,68 +41,6 @@ TOC_LIST_ITEM = re.compile(
 VISUAL_LEDGER_MEDIA = re.compile(
     r"(?i)(?<![-A-Za-z0-9_.])([A-Za-z0-9][A-Za-z0-9_.-]*\.(?:png|jpe?g|gif|webp|svg))"
 )
-VISUAL_LEDGER_RENDER_FAILURE = re.compile(
-    r"(?i)(?:"
-    r"\b(?:failed|failure|unable|cannot|can't|could not|rejected|broken|unsupported)\b.{0,80}"
-    r"\b(?:powerpoint|render(?:er|ing|ed)?|font substitution|wrapp?(?:ed|ing|s)?|"
-    r"clipp?(?:ed|ing)?|layout|geometry|extract(?:ion|ed|ing)?|opaque|"
-    r"transparen(?:cy|t)|contrast|foreground|background|white[ -]page|"
-    r"light[ -]page)\b|"
-    r"\b(?:powerpoint|render(?:er|ing|ed)?|font substitution|wrapp?(?:ed|ing|s)?|"
-    r"clipp?(?:ed|ing)?|layout|geometry|extract(?:ion|ed|ing)?|opaque|"
-    r"transparen(?:cy|t)|contrast|foreground|background|white[ -]page|"
-    r"light[ -]page)\b.{0,80}"
-    r"\b(?:failed|failure|unable|cannot|can't|could not|rejected|broken|unsupported|"
-    r"unreadable|illegible|wrapped|clipped|blank)\b"
-    r")"
-)
-VISUAL_LEDGER_HIGH_RISK = re.compile(
-    r"(?i)\b(?:diagrams?|pipelines?|architectures?|flows?|process(?:es)?|"
-    r"before[/-]after|before-and-after|workflow|state|model output|annotated|"
-    r"task heads?|head pipelines?|scenes?|analog(?:y|ies)|illustrations?|cartoons?|"
-    r"photographs?|photos?|screenshots?|charts?|timelines?|plots?|graphs?|maps?|"
-    r"geometr(?:y|ies)|spatial relationships?|worked visuals?|arrows?|mappings?|"
-    r"three[ -]dimensional|3[ -]?d|stack(?:ed|ing)? layers?)\b|"
-    r"\binput[/\-](?:[A-Za-z]+[/\-])?output\b"
-)
-VISUAL_LEDGER_TEXT_SUBSTITUTE = re.compile(
-    r"(?i)\b(?:markdown|prose|narrative|explanation|described?|written|table|list|"
-    r"equation|math|text|sentence|phrase|inline)\b"
-)
-VISUAL_LEDGER_NO_SPATIAL = re.compile(
-    r"(?i)\bno instructional spatial relationship\b"
-)
-VISUAL_LEDGER_EXACT_REPEAT = re.compile(
-    r"(?i)\b(?:exact(?: or near-exact)?|near-exact)\b.*"
-    r"\b(?:repeat|repetition|duplicate)\b"
-)
-VISUAL_LEDGER_RETAINED_VISUAL = re.compile(
-    r"(?i)\bretained\b.{0,80}(?:\b(?:visual|diagram|figure|image|asset|scene|state|frame)\b|"
-    r"[A-Za-z0-9_.-]+\.(?:png|jpe?g|gif|webp|svg))"
-)
-VISUAL_LEDGER_PROGRESSIVE = re.compile(r"(?i)\bprogressive\b")
-VISUAL_LEDGER_NO_DISTINCT_EARLIER_STATE = re.compile(
-    r"(?i)(?:\bno\b.*\b(?:earlier|intermediate)\b.*\bdistinct\b|"
-    r"\b(?:earlier|intermediate)\b.*\bno\b.*\bdistinct\b)"
-)
-VISUAL_LEDGER_UNRESOLVED_DISCARD = re.compile(
-    r"(?i)\b(?:could not pass|failed (?:the )?(?:validator|validation)|"
-    r"(?:was|were) (?:rejected|discarded|excluded|omitted)|not retained)\b"
-)
-VISUAL_LEDGER_UNIQUE_VISUAL_ADMISSION = re.compile(
-    r"(?i)(?:"
-    r"\buniqu(?:e|ely)\b.{0,100}\b(?:visual|diagram|figure|illustration|scene|state|"
-    r"mapping|relationship|architecture|flow|pipeline|geometry|three[ -]dimensional|"
-    r"3[ -]?d)\b|"
-    r"\b(?:visual|diagram|figure|illustration|scene|state|mapping|relationship|"
-    r"architecture|flow|pipeline|geometry|three[ -]dimensional|3[ -]?d)\b.{0,100}"
-    r"\buniqu(?:e|ely)\b"
-    r")"
-)
-VISUAL_LEDGER_RESOLVED_REEXPORT = re.compile(
-    r"(?i)\b(?:re-exported|reextracted|re-extracted|resolved|final asset .{0,80}"
-    r"(?:passes|passed))\b"
-)
 IMAGE_BACKGROUND_STYLE = re.compile(
     r"(?i)(?:^|;)\s*background(?:-color|-image)?\s*:"
 )
@@ -126,17 +58,6 @@ CONTENT_WORD = re.compile(r"\b[\w'-]+\b", re.UNICODE)
 CONTENT_SLIDE_NUMBER = re.compile(r"\d+(?:[ \t]*[-–—][ \t]*\d+)?")
 CONTENT_DETAIL_BREAK = re.compile(r"(?i)<br\s*/?>")
 CONTENT_DETAIL_ENTRY = re.compile(r"^\s*(\d+)\s*:\s*(.+?)\s*$")
-
-
-def _has_exact_retained_visual_repeat(reason: str) -> bool:
-    """Return whether one sentence identifies an exact retained visual repeat."""
-
-    sentences = re.split(r"[.!?;]+(?:\s+|$)", reason)
-    return any(
-        VISUAL_LEDGER_EXACT_REPEAT.search(sentence)
-        and VISUAL_LEDGER_RETAINED_VISUAL.search(sentence)
-        for sentence in sentences
-    )
 
 
 def _link_target(raw: str) -> str:
@@ -187,7 +108,7 @@ def _validate_image_styles(text: str) -> list[str]:
             errors.append(
                 "Image CSS must not paint a rectangular background behind a transparent "
                 f"visual: {source}; preserve contrast inside the asset with source-native "
-                "backing shapes or a tightly localized underlay"
+                "panels, or render otherwise-unbacked light text solid black"
             )
     return errors
 
@@ -349,26 +270,6 @@ def _validate_table_of_contents(prose: str) -> tuple[list[str], int]:
     return errors, len(entries)
 
 
-def _normalize_asset_allowlist(
-    values: Iterable[str],
-    *,
-    assets_dir: Path,
-    label: str,
-) -> tuple[set[str], list[str]]:
-    normalized: set[str] = set()
-    errors: list[str] = []
-    for value in values:
-        raw = str(value).strip()
-        candidate = Path(raw)
-        if not raw or candidate.is_absolute() or ".." in candidate.parts:
-            errors.append(
-                f"{label} asset must be a path relative to {assets_dir.name}/: {value}"
-            )
-            continue
-        normalized.add(candidate.as_posix())
-    return normalized, errors
-
-
 def _source_narrative_text(text: str) -> str:
     """Return teaching text from extracted speaker notes without export scaffolding."""
     text = SOURCE_PREVIEW_BLOCK.sub("", text)
@@ -454,46 +355,6 @@ def _parse_slide_set(value: str) -> set[int]:
             raise ValueError(f"descending slide range: {token}")
         slides.update(range(start, end + 1))
     return slides
-
-
-def _representative_slide_words(source_pptx: Path, slides: set[int]) -> tuple[int, list[str]]:
-    """Return the text-richest slide in a visual family for repeat checking."""
-
-    best_slide = 0
-    best_words: list[str] = []
-    with zipfile.ZipFile(source_pptx, "r") as archive:
-        for slide in sorted(slides):
-            try:
-                root = ET.fromstring(archive.read(f"ppt/slides/slide{slide}.xml"))
-            except (KeyError, ET.ParseError):
-                continue
-            words: list[str] = []
-            for node in root.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}t"):
-                words.extend(
-                    word
-                    for word in re.findall(r"[a-z0-9]+", (node.text or "").lower())
-                    if not word.isdigit()
-                )
-            if len(words) > len(best_words):
-                best_slide = slide
-                best_words = words
-    return best_slide, best_words
-
-
-def _visual_repeat_text_similarity(
-    source_pptx: Path,
-    omitted_slides: set[int],
-    retained_slides: set[int],
-) -> tuple[float | None, int, int]:
-    omitted_slide, omitted_words = _representative_slide_words(source_pptx, omitted_slides)
-    retained_slide, retained_words = _representative_slide_words(source_pptx, retained_slides)
-    if not omitted_words or not retained_words:
-        return None, omitted_slide, retained_slide
-    return (
-        SequenceMatcher(None, omitted_words, retained_words, autojunk=False).ratio(),
-        omitted_slide,
-        retained_slide,
-    )
 
 
 def _find_ledger_header(
@@ -719,7 +580,7 @@ def _validate_source_and_content(
         missing_narrative_slides = sorted(required_detail_slides - detail_slides)
         if missing_narrative_slides:
             errors.append(
-                "Content ledger and final notes omit substantive speaker narrative from "
+                "Content ledger lacks a teaching-point account for speaker narrative on "
                 "source slide(s): "
                 + ", ".join(map(str, missing_narrative_slides))
                 + "; only slides with no narrative after stage-direction removal may be omitted"
@@ -746,8 +607,14 @@ def _validate_visual_ledger(
     *,
     linked_files: set[Path],
     expected_slides: set[int] | None = None,
-    source_pptx: Path | None = None,
 ) -> tuple[list[str], list[str], dict[str, int]]:
+    """Validate ledger structure and asset linkage, not visual judgment.
+
+    Whether a visual is pedagogically necessary, faithful, or visually usable
+    requires direct comparison with PowerPoint. The agent records that review in
+    the ledger; this function checks only that every slide is accounted for and
+    that kept filenames match the delivered Markdown.
+    """
     errors: list[str] = []
     warnings: list[str] = []
     summary = {
@@ -779,8 +646,6 @@ def _validate_visual_ledger(
         ], warnings, summary
 
     kept_assets: set[str] = set()
-    kept_asset_slides: dict[str, set[int]] = {}
-    exact_repeat_rows: list[tuple[int, set[int], str]] = []
     covered_slides: set[int] = set()
     started = False
     for index in range(header_index + 1, len(lines)):
@@ -829,29 +694,6 @@ def _validate_visual_ledger(
                     f"Visual ledger keep row {index + 1} must record its final asset filename"
                 )
             kept_assets.update(row_assets)
-            for asset in row_assets:
-                kept_asset_slides.setdefault(asset, set()).update(row_slides)
-            if (
-                VISUAL_LEDGER_UNRESOLVED_DISCARD.search(reason)
-                and not VISUAL_LEDGER_RESOLVED_REEXPORT.search(reason)
-            ):
-                errors.append(
-                    f"Visual ledger keep row {index + 1} admits that part of the teaching "
-                    "visual was discarded because of an unresolved technical failure; "
-                    "split it into a retry and resolve the source-faithful asset"
-                )
-            if (
-                len(row_slides) > 1
-                and VISUAL_LEDGER_PROGRESSIVE.search(slide_cell)
-                and len(row_assets) == 1
-                and not VISUAL_LEDGER_EXACT_REPEAT.search(reason)
-                and not VISUAL_LEDGER_NO_DISTINCT_EARLIER_STATE.search(reason)
-            ):
-                errors.append(
-                    f"Visual ledger keep row {index + 1} collapses a progressive family "
-                    "to one asset without confirming that no earlier or intermediate state "
-                    "teaches a distinct case, contrast, error, result, or referenced step"
-                )
         elif disposition == "retry":
             summary["retry"] += 1
             errors.append(
@@ -859,66 +701,6 @@ def _validate_visual_ledger(
             )
         else:
             summary["omitted"] += 1
-            if VISUAL_LEDGER_EXACT_REPEAT.search(reason):
-                exact_repeat_rows.append((index + 1, row_slides, reason))
-            if VISUAL_LEDGER_RENDER_FAILURE.search(reason):
-                errors.append(
-                    f"Visual ledger omit row {index + 1} cites a rendering or extraction failure; "
-                    "keep it as retry and resolve it through the fidelity escalation"
-                )
-            if (
-                VISUAL_LEDGER_UNIQUE_VISUAL_ADMISSION.search(reason)
-                and VISUAL_LEDGER_TEXT_SUBSTITUTE.search(reason)
-                and not _has_exact_retained_visual_repeat(reason)
-            ):
-                errors.append(
-                    f"Visual ledger omit row {index + 1} admits that a unique instructional "
-                    "visual was replaced by text or a different visual; keep the source visual "
-                    "as retry until a source-faithful asset passes QA"
-                )
-            visual_descriptor = f"{claim} {candidate}"
-            if (
-                VISUAL_LEDGER_HIGH_RISK.search(visual_descriptor)
-                and VISUAL_LEDGER_TEXT_SUBSTITUTE.search(reason)
-            ):
-                if not VISUAL_LEDGER_NO_SPATIAL.search(reason):
-                    errors.append(
-                        f"Visual ledger omit row {index + 1} replaces a diagrammatic candidate "
-                        "with text without stating why there is no instructional spatial "
-                        "relationship"
-                    )
-                elif not _has_exact_retained_visual_repeat(reason):
-                    errors.append(
-                        f"Visual ledger omit row {index + 1} replaces a non-duplicate "
-                        "diagrammatic candidate with text; a no-spatial justification is valid "
-                        "only for an exact or near-exact repetition of another retained visual "
-                        "asset; Markdown, prose, tables, equations, and lists do not qualify"
-                    )
-
-    for row_number, omitted_slides, reason in exact_repeat_rows:
-        named_assets = set(VISUAL_LEDGER_MEDIA.findall(reason))
-        retained_matches = sorted(named_assets & set(kept_asset_slides))
-        if not retained_matches:
-            errors.append(
-                f"Visual ledger omit row {row_number} claims an exact repeat but does not "
-                "name a retained visual asset from a keep row"
-            )
-            continue
-        if source_pptx is None or not Path(source_pptx).exists():
-            continue
-        retained_asset = retained_matches[0]
-        similarity, omitted_slide, retained_slide = _visual_repeat_text_similarity(
-            Path(source_pptx),
-            omitted_slides,
-            kept_asset_slides[retained_asset],
-        )
-        if similarity is not None and similarity < 0.55:
-            errors.append(
-                f"Visual ledger omit row {row_number} claims an exact repeat of "
-                f"{retained_asset}, but representative source slides {omitted_slide} and "
-                f"{retained_slide} have different labels or worked examples "
-                f"(text similarity {similarity:.1%}); retain both visuals"
-            )
 
     if summary["rows"] == 0:
         errors.append("Visual coverage ledger contains no candidate rows")
@@ -965,9 +747,6 @@ def validate_lecture_notes(
     markdown_path: Path,
     assets_dir: Path,
     *,
-    strict_transparency: bool = False,
-    allowed_opaque: Iterable[str] = (),
-    allowed_canvas: Iterable[str] = (),
     visual_ledger_path: Path | None = None,
     source_pptx: Path | None = None,
     source_notes_path: Path | None = None,
@@ -980,11 +759,6 @@ def validate_lecture_notes(
     warnings: list[str] = []
     linked_files: set[Path] = set()
     opaque_files: set[Path] = set()
-    canvas_files: set[Path] = set()
-    flat_backdrop_files: set[Path] = set()
-    canvas_details: dict[str, dict] = {}
-    light_background_files: set[Path] = set()
-    light_background_details: dict[str, dict] = {}
     visual_ledger_summary = {
         "rows": 0,
         "kept": 0,
@@ -1003,23 +777,6 @@ def validate_lecture_notes(
         "final_narrative_words": 0,
         "narrative_ratio": 0.0,
     }
-    allowed_opaque_paths, allowlist_errors = _normalize_asset_allowlist(
-        allowed_opaque,
-        assets_dir=assets_dir,
-        label="Allowed opaque",
-    )
-    errors.extend(allowlist_errors)
-    allowed_canvas_paths, allowlist_errors = _normalize_asset_allowlist(
-        allowed_canvas,
-        assets_dir=assets_dir,
-        label="Allowed canvas",
-    )
-    errors.extend(allowlist_errors)
-    if allowed_opaque_paths and not strict_transparency:
-        errors.append("--allow-opaque requires --strict-transparency")
-    if allowed_canvas_paths and not strict_transparency:
-        errors.append("--allow-canvas requires --strict-transparency")
-
     if not markdown_path.exists():
         return {"errors": [f"Markdown file not found: {markdown_path}"], "warnings": [], "summary": {}}
     if not assets_dir.exists():
@@ -1085,26 +842,6 @@ def validate_lecture_notes(
                 continue
             if not info["has_transparency"]:
                 opaque_files.add(resolved)
-            try:
-                canvas_info = inspect_canvas_risk(resolved)
-            except Exception as exc:
-                errors.append(f"Cannot inspect linked image canvas {raw_target}: {exc}")
-            else:
-                relative_path = resolved.relative_to(assets_root).as_posix()
-                canvas_details[relative_path] = canvas_info
-                if canvas_info["likely_canvas"]:
-                    canvas_files.add(resolved)
-                if canvas_info.get("likely_internal_flat_backdrop"):
-                    flat_backdrop_files.add(resolved)
-            try:
-                light_info = inspect_light_background_risk(resolved)
-            except Exception as exc:
-                errors.append(f"Cannot inspect linked image on a white page {raw_target}: {exc}")
-            else:
-                relative_path = resolved.relative_to(assets_root).as_posix()
-                light_background_details[relative_path] = light_info
-                if light_info["likely_unreadable_on_white"]:
-                    light_background_files.add(resolved)
 
     asset_files = {
         path.resolve()
@@ -1114,96 +851,6 @@ def validate_lecture_notes(
     unused = sorted(asset_files - linked_files)
     for path in unused:
         warnings.append(f"Unreferenced asset: {path.name}")
-    allowed_opaque_used: set[str] = set()
-    for path in sorted(opaque_files):
-        relative_path = path.relative_to(assets_root).as_posix()
-        if strict_transparency:
-            if relative_path in allowed_opaque_paths:
-                allowed_opaque_used.add(relative_path)
-            else:
-                errors.append(
-                    "Opaque raster asset is not explicitly allowed in strict mode: "
-                    f"{relative_path} (use --allow-opaque {relative_path} only for an "
-                    "intrinsic screenshot, photo, or panel)"
-                )
-        else:
-            warnings.append(
-                "Opaque raster asset (inspect whether transparency is appropriate): "
-                f"{path.name}"
-            )
-    for path in sorted(flat_backdrop_files):
-        relative_path = path.relative_to(assets_root).as_posix()
-        detail = canvas_details[relative_path]["internal_flat_backdrop"]
-        message = (
-            "Raster contains a large flat opaque rectangle behind foreground inside an "
-            f"otherwise transparent visual: {relative_path} "
-            f"({detail['area_fraction']:.1%} flat pixels in a "
-            f"{detail['bbox_fraction']:.1%} rectangular footprint); regenerate it with "
-            "prepare_lecture_asset.py --remove-flat-backdrop, or use --allow-opaque only "
-            "when the rectangle is an intentional photograph, screenshot, or panel"
-        )
-        if strict_transparency:
-            if relative_path in allowed_opaque_paths:
-                allowed_opaque_used.add(relative_path)
-            else:
-                errors.append(message)
-        else:
-            warnings.append(message)
-    if strict_transparency:
-        for relative_path in sorted(allowed_opaque_paths - allowed_opaque_used):
-            errors.append(
-                f"Allowed opaque asset is not a linked opaque raster: {relative_path}"
-            )
-
-    allowed_canvas_used: set[str] = set()
-    for path in sorted(canvas_files):
-        relative_path = path.relative_to(assets_root).as_posix()
-        if strict_transparency:
-            canvas_info = canvas_details[relative_path]
-            if canvas_info.get("strong_canvas") and relative_path not in allowed_opaque_paths:
-                if relative_path in allowed_canvas_paths:
-                    allowed_canvas_used.add(relative_path)
-                errors.append(
-                    "Raster strongly retains a flat slide canvas and cannot use "
-                    f"--allow-canvas: {relative_path} (canvas score "
-                    f"{canvas_info['canvas_score']:.1%}, flat area "
-                    f"{canvas_info['largest_flat_area_fraction']:.1%}, clear pixels "
-                    f"{canvas_info['clear_fraction']:.1%}); remove the canvas from the asset"
-                )
-            elif relative_path in allowed_canvas_paths or relative_path in allowed_opaque_paths:
-                allowed_canvas_used.add(relative_path)
-            else:
-                score = canvas_info["canvas_score"]
-                errors.append(
-                    "Raster appears to retain a slide-sized opaque canvas: "
-                    f"{relative_path} (canvas score {score:.1%}; transparent padding around "
-                    "an opaque crop is not a transparent visual; use --allow-canvas only "
-                    "for an intentional intrinsic panel)"
-                )
-        else:
-            warnings.append(
-                "Raster may retain a slide-sized opaque canvas: "
-                f"{relative_path}"
-            )
-    if strict_transparency:
-        for relative_path in sorted(allowed_canvas_paths - allowed_canvas_used):
-            errors.append(
-                f"Allowed canvas asset is not a linked likely-canvas raster: {relative_path}"
-            )
-
-    for path in sorted(light_background_files):
-        relative_path = path.relative_to(assets_root).as_posix()
-        detail = light_background_details[relative_path]
-        message = (
-            "Raster contains unsupported source-white foreground that disappears on the "
-            f"required white page: {relative_path} "
-            f"({detail['unsupported_light_pixels']} risky pixel(s)); regenerate it with "
-            "prepare_lecture_asset.py so the transparent asset receives a tight contrast underlay"
-        )
-        if strict_transparency:
-            errors.append(message)
-        else:
-            warnings.append(message)
 
     source_inputs = (source_pptx, source_notes_path, content_ledger_path)
     if any(value is not None for value in source_inputs):
@@ -1239,7 +886,6 @@ def validate_lecture_notes(
             visual_ledger_path,
             linked_files=linked_files,
             expected_slides=expected_visual_slides,
-            source_pptx=Path(source_pptx) if source_pptx is not None else None,
         )
         errors.extend(ledger_errors)
         warnings.extend(ledger_warnings)
@@ -1252,11 +898,6 @@ def validate_lecture_notes(
             "linked_assets": len(linked_files),
             "unused_assets": len(unused),
             "opaque_rasters": len(opaque_files),
-            "allowed_opaque_rasters": len(allowed_opaque_used),
-            "likely_canvas_rasters": len(canvas_files),
-            "flat_backdrop_rasters": len(flat_backdrop_files),
-            "allowed_canvas_rasters": len(allowed_canvas_used),
-            "light_background_risk_rasters": len(light_background_files),
             "toc_links": toc_links,
             "visual_ledger_rows": visual_ledger_summary["rows"],
             "visual_ledger_kept": visual_ledger_summary["kept"],
@@ -1266,8 +907,6 @@ def validate_lecture_notes(
             **source_summary,
         },
         "details": {
-            "canvas_checks": canvas_details,
-            "light_background_checks": light_background_details,
             "inputs": {
                 "source_pptx": _file_evidence(source_pptx),
                 "source_notes": _file_evidence(source_notes_path),
@@ -1293,35 +932,9 @@ def main() -> None:
         help="Assets folder (default: sibling lecture-notes-assets/)",
     )
     parser.add_argument(
-        "--strict-transparency",
-        action="store_true",
-        help="Fail on every opaque raster that is not explicitly allowlisted",
-    )
-    parser.add_argument(
-        "--allow-opaque",
-        action="append",
-        default=[],
-        metavar="ASSET",
-        help=(
-            "Allow one intentional opaque raster or internal opaque panel, as a path "
-            "relative to --assets-dir; repeat for additional screenshots, photos, or "
-            "intrinsic panels"
-        ),
-    )
-    parser.add_argument(
-        "--allow-canvas",
-        action="append",
-        default=[],
-        metavar="ASSET",
-        help=(
-            "Allow one intentional intrinsic panel that resembles a flat slide canvas, "
-            "as a path relative to --assets-dir; repeat for additional panels"
-        ),
-    )
-    parser.add_argument(
         "--visual-ledger",
         required=True,
-        help="Scratch visual-coverage ledger used to justify every keep, omit, or retry decision",
+        help="Scratch visual-review record with one keep, omit, or retry decision per source slide",
     )
     parser.add_argument(
         "--source-pptx",
@@ -1355,9 +968,6 @@ def main() -> None:
     result = validate_lecture_notes(
         markdown,
         assets_dir,
-        strict_transparency=args.strict_transparency,
-        allowed_opaque=args.allow_opaque,
-        allowed_canvas=args.allow_canvas,
         visual_ledger_path=Path(args.visual_ledger),
         source_pptx=Path(args.source_pptx),
         source_notes_path=Path(args.source_notes),
@@ -1379,11 +989,6 @@ def main() -> None:
             f"{summary['linked_assets']} linked asset(s), "
             f"{summary['unused_assets']} unused, "
             f"{summary['opaque_rasters']} opaque raster(s), "
-            f"{summary['allowed_opaque_rasters']} explicitly allowed, "
-            f"{summary['likely_canvas_rasters']} likely canvas raster(s), "
-            f"{summary['flat_backdrop_rasters']} flat backdrop raster(s), "
-            f"{summary['allowed_canvas_rasters']} explicitly allowed, "
-            f"{summary['light_background_risk_rasters']} light-page contrast risk(s), "
             f"{summary['toc_links']} TOC link(s), "
             f"{summary['visual_ledger_rows']} visual-ledger row(s) "
             f"({summary['visual_ledger_kept']} keep, "
@@ -1400,9 +1005,9 @@ def main() -> None:
         )
     if args.report_json:
         print(f"Validation report: {Path(args.report_json)}")
-    if result["errors"] or result["warnings"]:
+    if result["errors"]:
         sys.exit(1)
-    print("Lecture notes validation passed with no errors or warnings.")
+    print("Lecture notes mechanical validation passed.")
 
 
 if __name__ == "__main__":

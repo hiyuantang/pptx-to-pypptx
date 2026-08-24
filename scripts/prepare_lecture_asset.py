@@ -8,8 +8,8 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from helpers.lecture_assets import (
-    add_light_background_underlay,
     parse_hex_color,
+    recolor_unbacked_light_foreground,
     remove_edge_background,
     remove_large_flat_backdrop,
     trim_transparent,
@@ -190,13 +190,14 @@ def main() -> None:
         trim=trim,
         padding=args.padding,
     )
-    prepared, contrast_stats = add_light_background_underlay(prepared)
+    contrast_stats = None
+    if selection_info and selection_info["contains_text"]:
+        prepared, contrast_stats = recolor_unbacked_light_foreground(prepared)
     if contrast_stats and not contrast_stats.get("resolved", True):
         raise RuntimeError(
-            "Unable to protect all source-white foreground on the required white page: "
+            "Unable to recolor all unbacked light foreground for the white page: "
             f"{contrast_stats['remaining_light_pixels']} risky pixel(s) remain. Refine the "
-            "PowerPoint shape selection and retry; do not repair the raster with a one-off "
-            "image script."
+            "PowerPoint shape selection and retry."
         )
     output.parent.mkdir(parents=True, exist_ok=True)
     prepared.save(output, format="PNG")
@@ -235,16 +236,10 @@ def main() -> None:
         )
     if contrast_stats and contrast_stats["applied"]:
         print(
-            "Added a tight light-page contrast underlay behind "
-            f"{contrast_stats['source_light_pixels']} unsupported source-white pixel(s); "
-            "the exterior remains transparent."
+            f"Recolored {contrast_stats['recolored_pixels']} unbacked light foreground "
+            "pixel(s) to solid black for the white page; no outline, halo, or new "
+            "opaque pixel was added."
         )
-        if contrast_stats.get("overlay_passes", 0):
-            print(
-                "Protected residual foreground inside a flattened PowerPoint group with "
-                f"{contrast_stats['overlay_passes']} localized contrast-halo pass(es); "
-                "the original source-light pixels remain unchanged."
-            )
     print("Inspect the output visually before linking it from lecture notes.")
 
 
