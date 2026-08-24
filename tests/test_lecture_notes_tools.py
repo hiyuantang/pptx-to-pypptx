@@ -33,6 +33,7 @@ from helpers.lecture_shapes import (
     resolve_slide_shape_selection,
 )
 from helpers.pptx_utils import read_slide_size
+from helpers.powerpoint import _normalize_powerpoint_image
 from helpers.slide_xml import read_slide_shapes
 from prepare_lecture_asset import prepare_asset
 from validate_lecture_notes import validate_lecture_notes
@@ -283,6 +284,8 @@ class LectureNotesToolTests(unittest.TestCase):
         clipboard_normalized = clipboard_source.lower()
 
         self.assertIn("copy shape range", normalized)
+        self.assertIn("save as picture", normalized)
+        self.assertIn("save as png file", normalized)
         self.assertIn('"write-png"', normalized)
         self.assertNotIn("pdf", normalized)
         self.assertNotIn("pdftocairo", normalized)
@@ -290,6 +293,22 @@ class LectureNotesToolTests(unittest.TestCase):
         self.assertIn('case "write-png"', clipboard_normalized)
         self.assertNotIn("nsimage", clipboard_normalized)
         self.assertNotIn("pdf", clipboard_normalized)
+
+    def test_powerpoint_native_jpeg_is_normalized_to_png_without_redrawing(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source = Path(tmpdir) / "selection.jpg"
+            output = Path(tmpdir) / "selection.png"
+            Image.new("RGB", (9, 7), (23, 45, 67)).save(
+                source, format="JPEG", quality=100, subsampling=0
+            )
+
+            _normalize_powerpoint_image(source, output)
+
+            self.assertEqual(output.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+            with Image.open(source) as native, Image.open(output) as normalized:
+                self.assertEqual(normalized.mode, "RGBA")
+                self.assertEqual(normalized.size, native.size)
+                self.assertEqual(normalized.tobytes(), native.convert("RGBA").tobytes())
 
     def test_extract_notes_directly_from_pptx(self):
         with tempfile.TemporaryDirectory() as tmpdir:
