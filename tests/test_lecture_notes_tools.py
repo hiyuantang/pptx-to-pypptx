@@ -56,6 +56,13 @@ def _lecture_markdown(body: str = "") -> str:
     )
 
 
+def _sized_image(filename: str, alt: str = "Concept diagram", width: str = "50%") -> str:
+    return (
+        f'<img src="lecture-notes-assets/{filename}" alt="{alt}" '
+        f'width="{width}" />'
+    )
+
+
 def _visual_ledger(rows: list[tuple[str, str, str]]) -> str:
     body = "\n".join(
         f"| Core concept | 1-2 | {candidate} | {disposition} | {reason} |"
@@ -74,6 +81,17 @@ def _count_only_pptx(path: Path, slide_count: int) -> None:
     with zipfile.ZipFile(path, "w") as archive:
         for slide in range(1, slide_count + 1):
             archive.writestr(f"ppt/slides/slide{slide}.xml", "<slide/>")
+
+
+def _visual_text_pptx(path: Path, labels: list[str]) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        for slide, label in enumerate(labels, 1):
+            archive.writestr(
+                f"ppt/slides/slide{slide}.xml",
+                f'<p:sld xmlns:p="{P}" xmlns:a="{A}"><p:cSld><p:spTree>'
+                f"<p:sp><p:txBody><a:p><a:r><a:t>{label}</a:t></a:r></a:p>"
+                "</p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+            )
 
 
 def _source_notes(slide_count: int, narrative_words: int) -> str:
@@ -306,6 +324,8 @@ Concept prose.
         self.assertEqual(result["selected_shape_indices"], [2])
         self.assertEqual(result["selected_top_level_shapes"], 1)
         self.assertEqual(result["shape_names"], ["Picture 3"])
+        self.assertAlmostEqual(result["source_width_fraction"], 0.15)
+        self.assertEqual(result["recommended_width_percent"], 15)
 
     def test_resolve_slide_shape_selection_preserves_presentation_structure(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -466,9 +486,7 @@ Concept prose.
             prepared.save(assets / "concept.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown(
-                    "![Concept diagram](lecture-notes-assets/concept.png)"
-                ),
+                _lecture_markdown(_sized_image("concept.png")),
                 encoding="utf-8",
             )
             validation = validate_lecture_notes(markdown, assets)
@@ -667,7 +685,7 @@ Concept prose.
             image.save(asset)
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                _lecture_markdown(_sized_image("concept.png", "Concept")),
                 encoding="utf-8",
             )
 
@@ -712,6 +730,29 @@ Concept prose.
         self.assertEqual(validation["summary"]["image_links"], 1)
         self.assertEqual(validation["summary"]["linked_assets"], 1)
 
+    def test_validator_rejects_unsized_markdown_image(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(
+                assets / "concept.png"
+            )
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(markdown, assets)
+
+        self.assertIn(
+            "Lecture visual must preserve its source-relative slide size with a raw HTML "
+            '<img> tag and an explicit percentage width: '
+            "lecture-notes-assets/concept.png",
+            validation["errors"],
+        )
+
     def test_visual_ledger_accepts_linked_keep_and_explicit_nonspatial_omit(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -720,7 +761,7 @@ Concept prose.
             Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown("![Concept diagram](lecture-notes-assets/concept.png)"),
+                _lecture_markdown(_sized_image("concept.png")),
                 encoding="utf-8",
             )
             ledger = root / "visual-coverage-ledger.md"
@@ -754,7 +795,7 @@ Concept prose.
             Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                _lecture_markdown(_sized_image("concept.png", "Concept")),
                 encoding="utf-8",
             )
             ledger = root / "visual-ledger.md"
@@ -879,7 +920,7 @@ Concept prose.
             Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                _lecture_markdown(_sized_image("concept.png", "Concept")),
                 encoding="utf-8",
             )
             ledger = root / "visual-ledger.md"
@@ -909,7 +950,7 @@ Concept prose.
             Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                _lecture_markdown(_sized_image("concept.png", "Concept")),
                 encoding="utf-8",
             )
             source_pptx = root / "source.pptx"
@@ -1155,7 +1196,7 @@ Concept prose.
             Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                _lecture_markdown(_sized_image("concept.png", "Concept")),
                 encoding="utf-8",
             )
             ledger = root / "visual-ledger.md"
@@ -1165,7 +1206,8 @@ Concept prose.
                     (
                         "Progressive architecture diagram",
                         "omit",
-                        "No instructional spatial relationship; exact visual repetition of the retained diagram.",
+                        "No instructional spatial relationship; exact visual repetition of the "
+                        "retained asset `concept.png`.",
                     ),
                 ]),
                 encoding="utf-8",
@@ -1179,6 +1221,70 @@ Concept prose.
 
         self.assertEqual(validation["errors"], [])
 
+    def test_visual_ledger_rejects_repeat_with_different_worked_example_labels(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(
+                    _sized_image("concept.png") + "\n\nShared explanation for both slides."
+                ),
+                encoding="utf-8",
+            )
+            source_pptx = root / "source.pptx"
+            _visual_text_pptx(
+                source_pptx,
+                [
+                    "they crossed the street input sentence tokenization word embeddings",
+                    "bank of the river attention example contextual transformation",
+                ],
+            )
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(
+                "# Speaker Notes: Lecture\n\n"
+                "<!-- lecture-source-slide: 1 -->\n## Slide 1: Example\n\n"
+                "Shared explanation for both slides.\n\n"
+                "<!-- lecture-source-slide: 2 -->\n## Slide 2: Example\n\n"
+                "Shared explanation for both slides.\n",
+                encoding="utf-8",
+            )
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(
+                "# Content coverage ledger\n\n"
+                "| Source slide(s) | Source details | Destination | Disposition | Reason |\n"
+                "|---|---|---|---|---|\n"
+                "| 1-2 | 1: Shared explanation for both slides.<br>"
+                "2: Shared explanation for both slides. | Core Concept | merge | Kept. |\n",
+                encoding="utf-8",
+            )
+            visual_ledger = root / "visual-ledger.md"
+            visual_ledger.write_text(
+                "# Visual coverage ledger\n\n"
+                "| Teaching claim | Source slide(s) | Candidate visual | Disposition | Reason |\n"
+                "|---|---|---|---|---|\n"
+                "| Bank example | 2 | Context pipeline | keep | Final `concept.png`; QA passed. |\n"
+                "| Pronoun example | 1 | Context pipeline | omit | No instructional spatial "
+                "relationship; exact visual repetition of retained asset `concept.png`. |\n",
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                visual_ledger_path=visual_ledger,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertTrue(any(
+            "different labels or worked examples" in error
+            for error in validation["errors"]
+        ))
+
     def test_visual_ledger_accepts_progressive_equations_as_math(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -1187,7 +1293,7 @@ Concept prose.
             Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(assets / "concept.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown("![Concept](lecture-notes-assets/concept.png)"),
+                _lecture_markdown(_sized_image("concept.png", "Concept")),
                 encoding="utf-8",
             )
             ledger = root / "visual-ledger.md"
@@ -1405,9 +1511,7 @@ Concept prose.
             Image.new("RGB", (8, 6), (20, 40, 60)).save(assets / "screenshot.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown(
-                    "![Application screenshot](lecture-notes-assets/screenshot.png)"
-                ),
+                _lecture_markdown(_sized_image("screenshot.png", "Application screenshot")),
                 encoding="utf-8",
             )
 
@@ -1453,9 +1557,7 @@ Concept prose.
             Image.new("RGB", (8, 6), (20, 40, 60)).save(assets / "screenshot.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown(
-                    "![Application screenshot](lecture-notes-assets/screenshot.png)"
-                ),
+                _lecture_markdown(_sized_image("screenshot.png", "Application screenshot")),
                 encoding="utf-8",
             )
 
@@ -1537,7 +1639,7 @@ Concept prose.
             image.save(assets / "diagram.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown("![Diagram](lecture-notes-assets/diagram.png)"),
+                _lecture_markdown(_sized_image("diagram.png", "Diagram")),
                 encoding="utf-8",
             )
 
@@ -1560,9 +1662,7 @@ Concept prose.
             image.save(assets / "intrinsic-panel.png")
             markdown = root / "lecture-notes.md"
             markdown.write_text(
-                _lecture_markdown(
-                    "![Intrinsic panel](lecture-notes-assets/intrinsic-panel.png)"
-                ),
+                _lecture_markdown(_sized_image("intrinsic-panel.png", "Intrinsic panel")),
                 encoding="utf-8",
             )
 
@@ -1659,6 +1759,52 @@ Concept prose.
             _content_ledger(3),
         )
         json.dumps(validation)
+
+    def test_source_content_validation_rejects_omitted_orientation_narrative(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("Core concept detail is retained for the learner."),
+                encoding="utf-8",
+            )
+            source_pptx = root / "source.pptx"
+            _count_only_pptx(source_pptx, 2)
+            source_notes = root / "speaker-notes.md"
+            source_notes.write_text(
+                "# Speaker Notes: Lecture\n\n"
+                "<!-- lecture-source-slide: 1 -->\n## Slide 1: Welcome\n\n"
+                "Welcome to this session.\n\n"
+                "<!-- lecture-source-slide: 2 -->\n## Slide 2: Concept\n\n"
+                "Core concept detail is retained.\n",
+                encoding="utf-8",
+            )
+            content_ledger = root / "content-ledger.md"
+            content_ledger.write_text(
+                "# Content coverage ledger\n\n"
+                "| Source slide(s) | Source details | Destination | Disposition | Reason |\n"
+                "|---|---|---|---|---|\n"
+                "| 1 | — | — | omit | Welcome and orientation only. |\n"
+                "| 2 | 2: Core concept detail is retained. | Core Concept | retain | Kept. |\n",
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(
+                markdown,
+                assets,
+                source_pptx=source_pptx,
+                source_notes_path=source_notes,
+                content_ledger_path=content_ledger,
+            )
+
+        self.assertIn(
+            "Content ledger and final notes omit substantive speaker narrative from "
+            "source slide(s): 1; only slides with no narrative after stage-direction "
+            "removal may be omitted",
+            validation["errors"],
+        )
 
     def test_source_content_validation_accepts_selected_deck_range(self):
         with tempfile.TemporaryDirectory() as tmpdir:

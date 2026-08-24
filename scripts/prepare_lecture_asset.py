@@ -188,6 +188,12 @@ def main() -> None:
         )
         print(f"Selected slide {selection_info['slide']} shape(s): {selected}")
         print("Rendered the exact selection through Microsoft PowerPoint's native clipboard.")
+        if "recommended_width_percent" in selection_info:
+            width = selection_info["recommended_width_percent"]
+            print(
+                f"Source-relative notes width: {width}% of the slide; use an HTML "
+                f'<img> tag with width="{width}%" in lecture-notes.md.'
+            )
     if stats:
         print(
             f"Removed {stats['removed_fraction']:.1%} edge-connected background "

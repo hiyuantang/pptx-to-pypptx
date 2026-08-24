@@ -43,7 +43,7 @@ Build the scratch content ledger from the extracted speaker notes before draftin
 |---|---|---|---|---|---|
 | 12-14 | Why bidirectional context matters | 12: exact source phrase<br>13: exact source phrase<br>14: exact source phrase | Bidirectional representations | `retain` | Explained in full. |
 
-For every retained or merged slide that has speaker narrative, record at least one meaningful exact phrase from that slide as `<slide>: <phrase>`; separate entries with `<br>`. Choose phrases that collectively cover every source-specific named item, enumeration member, numerical value, equation, example, contrast, and concluding claim. Each recorded phrase must appear in both that slide's extracted speaker notes and the final learner-facing narrative. A high final word count does not compensate for substituting different facts. Every selected source slide must be covered. Merge only exact repetition; record any omission precisely.
+For every slide that has speaker narrative after stage directions are removed, record at least one meaningful exact phrase from that slide as `<slide>: <phrase>`; separate entries with `<br>`. This includes welcomes, roadmaps, transitions, recaps, and conclusions: reorganize them for the learner, but do not drop them. Choose phrases that collectively cover every source-specific named item, enumeration member, numerical value, equation, example, contrast, and concluding claim. Each recorded phrase must appear in both that slide's extracted speaker notes and the final learner-facing narrative. A high final word count does not compensate for substituting different facts. Only a slide with no narrative may be omitted from the content ledger.
 
 ## Visual rules
 
@@ -83,7 +83,7 @@ Use a scratch visual ledger with one row per source slide or exact progressive-b
 
 The source-slide/build-family column is mandatory, and the ledger rows together must account for every selected source slide. Record text-only or decorative slides explicitly as `omit`; group multiple slides only when they are an exact duplicate or one progressive-build family. Do not let an unrelated retained visual or a prose explanation stand in for a distinct scene, analogy, worked visual, diagram, or spatial relationship.
 
-An exact-repeat omission must name another retained visual asset that is actually the same or near-identical visual. Markdown, prose, a table, an equation, or a list never counts as the retained visual. Forward and reverse arrows are different states, and an overview is not a duplicate of a detailed mechanism merely because both describe the same system.
+An exact-repeat omission must name another retained visual asset that is actually the same or near-identical visual. Reused layout is not repetition when labels, example words, annotations, or results differ. Markdown, prose, a table, an equation, or a list never counts as the retained visual. Forward and reverse arrows are different states, and an overview is not a duplicate of a detailed mechanism merely because both describe the same system.
 
 Review every slide and build family. Asset count is not a target. A `retry` remains unresolved until the source visual is faithful or a genuine content-based omission is justified. Never turn a required teaching visual into an omission because extraction or validation failed.
 
@@ -127,7 +127,7 @@ save, or create a modified PPTX copy.
 
 Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills, including a white-filled object such as a clock face when its boundary and teaching details remain visible on the white page. `prepare_lecture_asset.py` automatically adds tightly localized contrast backing only where otherwise-unbacked source-white details would disappear on the white notes page. If a PowerPoint group arrives as flattened opaque pixels, the same supported path adds a compact halo around the residual foreground while restoring every original source-light pixel exactly; do not write a one-off Pillow repair. A faint antialiased or one-pixel outline is not sufficient backing: inspect equations, labels, and thin rules at native size on white. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
 
-Keep the source-relative display size. When normal Markdown would enlarge an image, use:
+Keep the source-relative display size. `prepare_lecture_asset.py` prints the selected objects' recommended percentage width. Use raw HTML with an explicit percentage width for every lecture visual; plain Markdown image syntax discards this sizing information:
 
 ```html
 <img src="lecture-notes-assets/model-flow.png"
@@ -175,12 +175,12 @@ Use `--allow-opaque` only for a deliberately opaque photograph, screenshot, or i
 
 Before delivery, confirm:
 
-- all source slides and narrative teaching are covered;
+- all source slides are covered, and every slide with non-stage speaker narrative has an exact anchor in the final prose;
 - every source-detail anchor is present in the matching source note and the final narrative, with no invented replacement details or unsupported expansions;
 - the visual ledger accounts for every selected source slide and keeps every visually distinct teaching example;
 - the Table of Contents matches the final headings;
 - notation, examples, contrasts, and numerical claims match the source;
 - every substantive visual family is retained or specifically justified;
-- every asset is source-faithful, correctly sized, and legible on the required white page as well as dark and checkerboard review backgrounds;
+- every asset is source-faithful, uses an explicit source-relative percentage width, and is legible on the required white page as well as dark and checkerboard review backgrounds;
 - Markdown links resolve and HTML has a white page with byte-identical embedded images; and
 - the notes read as a complete course text for someone who has neither the video nor the slides.
