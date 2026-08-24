@@ -18,7 +18,18 @@ from helpers.pptx_utils import count_slides, parse_slide_range
 
 
 MARKDOWN_IMAGE_LINK = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
-HTML_IMAGE_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
+HTML_IMAGE_TAG = re.compile(
+    r"""<img\b(?:[^>"']|"[^"]*"|'[^']*')*>""",
+    re.IGNORECASE | re.DOTALL,
+)
+HTML_DETAILS_BLOCK = re.compile(
+    r"(?P<open><details\b[^>]*>)(?P<body>.*?)</details\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+IMAGE_DESCRIPTION_SUMMARY = re.compile(
+    r"<summary\b[^>]*>\s*Image description\s*</summary>",
+    re.IGNORECASE | re.DOTALL,
+)
 HTML_ATTRIBUTE = re.compile(
     r"(?P<name>[A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*"
     r"(?:\"(?P<double>[^\"]*)\"|'(?P<single>[^']*)')"
@@ -140,6 +151,44 @@ def _validate_image_sizing(text: str) -> list[str]:
                 f"Raw HTML lecture image width must be greater than 0% and at most 100%: {source}"
             )
     return errors
+
+
+def _validate_image_descriptions(text: str) -> tuple[list[str], int]:
+    """Require one nonempty accessibility description after every raw HTML image."""
+
+    errors: list[str] = []
+    description_count = 0
+    images = list(HTML_IMAGE_TAG.finditer(text))
+    for index, image_match in enumerate(images):
+        attributes = _html_attributes(image_match.group(0))
+        source = attributes.get("src", "(missing src)")
+        next_image_start = images[index + 1].start() if index + 1 < len(images) else len(text)
+        following = text[image_match.end():next_image_start]
+        candidates = []
+        for block in HTML_DETAILS_BLOCK.finditer(following):
+            classes = _html_attributes(block.group("open")).get("class", "").split()
+            if "image-description" in classes:
+                candidates.append(block)
+        if not candidates:
+            errors.append(f"Image is missing a detailed Image description block: {source}")
+            continue
+        if len(candidates) > 1:
+            errors.append(f"Image has more than one Image description block: {source}")
+        block = candidates[0]
+        summary = IMAGE_DESCRIPTION_SUMMARY.search(block.group("body"))
+        if summary is None:
+            errors.append(
+                f'Image description must use <summary>Image description</summary>: {source}'
+            )
+            continue
+        body = IMAGE_DESCRIPTION_SUMMARY.sub("", block.group("body"), count=1)
+        visible = HTML_COMMENT.sub("", body)
+        visible = html.unescape(re.sub(r"<[^>]+>", " ", visible))
+        if not any(character.isalnum() for character in visible):
+            errors.append(f"Image description is empty: {source}")
+            continue
+        description_count += 1
+    return errors, description_count
 
 
 def _plain_heading_title(value: str) -> str:
@@ -800,6 +849,8 @@ def validate_lecture_notes(
     errors.extend(image_reference_errors)
     errors.extend(_validate_image_styles(prose))
     errors.extend(_validate_image_sizing(prose))
+    image_description_errors, image_descriptions = _validate_image_descriptions(prose)
+    errors.extend(image_description_errors)
     if not image_references:
         warnings.append("No lecture-note image links found")
 
@@ -895,6 +946,7 @@ def validate_lecture_notes(
         "warnings": warnings,
         "summary": {
             "image_links": len(image_references),
+            "image_descriptions": image_descriptions,
             "linked_assets": len(linked_files),
             "unused_assets": len(unused),
             "opaque_rasters": len(opaque_files),

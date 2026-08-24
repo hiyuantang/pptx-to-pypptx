@@ -4,7 +4,7 @@ Create learner-facing notes that can replace watching the lecture and opening th
 
 ## Deliverables
 
-- `lecture-notes.md` as the canonical document.
+- `lecture-notes.md` as the canonical document, including a detailed description after every retained image.
 - `lecture-notes-assets/` containing only final teaching visuals.
 - `lecture-notes.html` when requested, with a white page and the final image bytes embedded so it works offline.
 
@@ -24,7 +24,7 @@ Do not change the source deck or its speaker notes. Do not run `autosync.py`, sc
 3. Read every extracted note and inspect the matching slide in Microsoft PowerPoint itself. Do not export a full-deck PDF or slide-image set for review.
 4. Write a concept-organized draft. Preserve the lecture's teaching order unless a small reordering clearly improves reading without changing meaning.
 5. Account for every source slide in a scratch content ledger and every substantive visual or progressive build family in a scratch visual ledger.
-6. Use Markdown for prose, lists, tables, code, and math. Use an extracted PowerPoint visual for anything whose meaning depends on an image, diagram, arrows, layout, sequence, grouping, annotation, chart, screenshot, or visual comparison.
+6. Use Markdown for prose, lists, tables, code, and math. Use an extracted PowerPoint visual for anything whose meaning depends on an image, diagram, arrows, layout, sequence, grouping, annotation, chart, screenshot, or visual comparison. Give every retained image concise alt text and a separate, self-contained detailed description.
 7. Finalize the Markdown, generate the embedded HTML if requested, and run the mechanical validator. Then inspect every final image on the white page at its delivered size, compare it with its source slide, and fix anything visibly wrong before delivery.
 
 ## Content rules
@@ -140,9 +140,16 @@ Keep the source-relative display size. `prepare_lecture_asset.py` prints the sel
      alt="Tokens flowing through the model to the output distribution"
      width="63.50%"
      style="display: block; width: 63.50%; max-width: 100%; height: auto; margin: 1.6rem auto;" />
+
+<details class="image-description">
+<summary>Image description</summary>
+<p>The diagram runs from left to right. Token embeddings enter the model block, arrows connect the processing stages in order, and the final arrow points to the labeled output distribution.</p>
+</details>
 ```
 
-Use semantic filenames and concise alt text. Final Markdown links must be relative and point only into `lecture-notes-assets/`.
+Use semantic filenames and concise alt text. Then describe the visible image independently for a learner who cannot see it: name meaningful labels, reading order, arrows, grouping, axes, values, annotations, progressive state, and visual contrasts. The description may overlap with the surrounding teaching prose; that overlap is intentional accessibility support. Do not merely restate the alt text, transcribe decorative details, or add claims that are absent from the source slide and speaker notes.
+
+Use the raw `<details class="image-description">` block shown above directly after every image. Keep it closed by default by omitting the `open` attribute. It remains readable in the canonical Markdown and is expandable in compatible Markdown renderers; `build_lecture_html.py` preserves and styles it as an expandable disclosure in the standalone HTML. The validator checks one nonempty block per image but does not judge the description's accuracy or completeness; compare the description with the source slide yourself. Final image links must be relative and point only into `lecture-notes-assets/`.
 
 ## Finalize and validate
 
@@ -186,8 +193,8 @@ Before delivery, confirm:
 - the Table of Contents matches the final headings;
 - notation, examples, contrasts, and numerical claims match the source;
 - every substantive visual family is retained or specifically justified;
-- every asset is source-faithful and uses an explicit source-relative percentage width;
+- every asset is source-faithful, uses an explicit source-relative percentage width, and has concise alt text plus a self-contained detailed image description;
 - every final image has been viewed on the white page at that delivered size and compared with its source slide;
 - the transparent exterior has no unintended canvas, purposeful internal panels remain, unbacked light text is solid black with no contour or halo, and panel-backed white text remains white;
-- Markdown links resolve and HTML has a white page with byte-identical embedded images; and
+- Markdown links resolve and HTML has a white page with byte-identical embedded images and expandable image descriptions; and
 - the notes read as a complete course text for someone who has neither the video nor the slides.
