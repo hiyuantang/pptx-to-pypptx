@@ -74,7 +74,7 @@ tooling changed. (It's a git clone, so `git -C <clone-dir> pull` also works.)
 - Python packages (the agent installs these into each deck **project**, not this
   repo): `python-pptx>=1.0.0`, `cairosvg>=2.0`, `pillow>=10.0`,
   `pillow-heif>=1.0`
-- Microsoft PowerPoint on macOS, Swift, and Poppler's `pdftocairo` for
+- Microsoft PowerPoint on macOS for direct transparent-PNG
   lecture-note object exports. Pandoc is optional for a standalone
   embedded-asset HTML companion.
 
@@ -137,16 +137,18 @@ uv run python scripts/extract_slide.py lecture.pptx 14 --json --verbose
 
 uv run python scripts/prepare_lecture_asset.py \
   --target lecture.pptx --slide 14 --shape-ids 7,9,10,12 \
-  --output lecture-notes-assets/model-flow.png --dpi 300 --padding 20
+  --output lecture-notes-assets/model-flow.png --padding 20
 ```
 
 The selected-shape command keeps native pictures, shapes, arrows, and text,
-copies the isolated group through Microsoft PowerPoint's native vector
-clipboard, and writes a tightly trimmed transparent PNG. Preserve the source
+copies the exact isolated selection in Microsoft PowerPoint, and stores its
+native transparent PNG representation without conversion. Preserve the source
 object's relative slide width with a responsive raw HTML `<img>` tag when plain
-Markdown would enlarge it. Inspect each asset at that delivered width on both
-light and dark backgrounds. Finish by stripping source-slide markers; the
-finalizer refuses a still slide-by-slide draft:
+Markdown would enlarge it. Inspect each asset at that delivered width on light,
+dark, and checkerboard backgrounds. If a cutout retains a flat rectangle, rerun
+with `--remove-flat-backdrop "#RRGGBB"`. Lecture-note coverage is reviewed claim by
+claim; word counts are diagnostic only. Finish by stripping source-slide markers;
+the finalizer refuses a still slide-by-slide draft:
 
 ```bash
 uv run python scripts/finalize_lecture_notes.py \

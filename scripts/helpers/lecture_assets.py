@@ -328,7 +328,13 @@ def add_light_background_underlay(
     }
 
 
-def _largest_component(mask: bytearray, width: int, height: int) -> dict:
+def _largest_component(
+    mask: bytearray,
+    width: int,
+    height: int,
+    *,
+    coverage_mask: bytearray | None = None,
+) -> dict:
     """Return geometry for the largest 8-connected component in ``mask``."""
     seen = bytearray(width * height)
     best = {
@@ -336,6 +342,7 @@ def _largest_component(mask: bytearray, width: int, height: int) -> dict:
         "area_fraction": 0.0,
         "bbox_fraction": 0.0,
         "bbox_density": 0.0,
+        "coverage_density": 0.0,
         "width_fraction": 0.0,
         "height_fraction": 0.0,
         "bbox": [0, 0, 0, 0],
@@ -368,15 +375,95 @@ def _largest_component(mask: bytearray, width: int, height: int) -> dict:
             bbox_width = max_x - min_x + 1
             bbox_height = max_y - min_y + 1
             total = width * height
+            coverage_pixels = 0
+            if coverage_mask is not None:
+                for y in range(min_y, max_y + 1):
+                    row = y * width
+                    coverage_pixels += sum(
+                        coverage_mask[row + x] for x in range(min_x, max_x + 1)
+                    )
             best = {
                 "pixels": pixels,
                 "area_fraction": pixels / total,
                 "bbox_fraction": bbox_width * bbox_height / total,
                 "bbox_density": pixels / (bbox_width * bbox_height),
+                "coverage_density": (
+                    coverage_pixels / (bbox_width * bbox_height)
+                    if coverage_mask is not None
+                    else 0.0
+                ),
                 "width_fraction": bbox_width / width,
                 "height_fraction": bbox_height / height,
                 "bbox": [min_x, min_y, max_x + 1, max_y + 1],
             }
+    return best
+
+
+def _largest_cutout_backdrop_component(
+    mask: bytearray,
+    width: int,
+    height: int,
+    *,
+    opaque: bytearray,
+) -> dict | None:
+    """Return the largest flat component shaped like a cutout-image backdrop."""
+    seen = bytearray(width * height)
+    total = width * height
+    best: dict | None = None
+    for start, enabled in enumerate(mask):
+        if not enabled or seen[start]:
+            continue
+        seen[start] = 1
+        queue = deque([start])
+        pixels = 0
+        start_y, start_x = divmod(start, width)
+        min_x = max_x = start_x
+        min_y = max_y = start_y
+        while queue:
+            position = queue.popleft()
+            y, x = divmod(position, width)
+            pixels += 1
+            min_x = min(min_x, x)
+            max_x = max(max_x, x)
+            min_y = min(min_y, y)
+            max_y = max(max_y, y)
+            for neighbor_y in range(max(0, y - 1), min(height, y + 2)):
+                row = neighbor_y * width
+                for neighbor_x in range(max(0, x - 1), min(width, x + 2)):
+                    neighbor = row + neighbor_x
+                    if mask[neighbor] and not seen[neighbor]:
+                        seen[neighbor] = 1
+                        queue.append(neighbor)
+
+        bbox_width = max_x - min_x + 1
+        bbox_height = max_y - min_y + 1
+        bbox_area = bbox_width * bbox_height
+        coverage_pixels = 0
+        for y in range(min_y, max_y + 1):
+            row = y * width
+            coverage_pixels += sum(opaque[row + x] for x in range(min_x, max_x + 1))
+        component = {
+            "pixels": pixels,
+            "area_fraction": pixels / total,
+            "bbox_fraction": bbox_area / total,
+            "bbox_density": pixels / bbox_area,
+            "coverage_density": coverage_pixels / bbox_area,
+            "width_fraction": bbox_width / width,
+            "height_fraction": bbox_height / height,
+            "bbox": [min_x, min_y, max_x + 1, max_y + 1],
+        }
+        if not (
+            component["area_fraction"] >= 0.005
+            and component["bbox_fraction"] >= 0.01
+            and component["bbox_fraction"] < 0.65
+            and component["width_fraction"] >= 0.06
+            and component["height_fraction"] >= 0.08
+            and component["coverage_density"] >= 0.92
+            and 0.15 <= component["bbox_density"] <= 0.70
+        ):
+            continue
+        if best is None or component["pixels"] > best["pixels"]:
+            best = component
     return best
 
 
@@ -414,8 +501,18 @@ def inspect_canvas_risk(path: Path) -> dict:
         is_opaque and min(red, green, blue) >= 242
         for is_opaque, (red, green, blue, _) in zip(opaque, pixels)
     )
-    black = _largest_component(black_mask, width, height)
-    white = _largest_component(white_mask, width, height)
+    black = _largest_component(
+        black_mask,
+        width,
+        height,
+        coverage_mask=opaque,
+    )
+    white = _largest_component(
+        white_mask,
+        width,
+        height,
+        coverage_mask=opaque,
+    )
 
     color_counts: dict[int, int] = {}
     packed_colors: list[int] = []
@@ -434,6 +531,7 @@ def inspect_canvas_risk(path: Path) -> dict:
             ),
             width,
             height,
+            coverage_mask=opaque,
         )
         red = packed // 256
         green = (packed // 16) % 16
@@ -480,6 +578,15 @@ def inspect_canvas_risk(path: Path) -> dict:
             default=0.0,
         ),
     )
+    # Internal cutout failures observed in PowerPoint are opaque near-black
+    # picture backdrops. Inspect every component so a legitimate black equation
+    # panel does not hide a smaller cutout failure elsewhere in the same asset.
+    internal_flat_backdrop = _largest_cutout_backdrop_component(
+        black_mask,
+        width,
+        height,
+        opaque=opaque,
+    )
     strong_canvas = (
         canvas_score >= 0.80
         and largest_flat_area >= 0.25
@@ -497,6 +604,10 @@ def inspect_canvas_risk(path: Path) -> dict:
         "largest_black_component": black,
         "largest_white_component": white,
         "dominant_flat_components": flat_components,
+        "internal_flat_backdrop": internal_flat_backdrop,
+        "likely_internal_flat_backdrop": bool(
+            internal_flat_backdrop and clear_fraction >= 0.15
+        ),
         "likely_canvas": canvas_score >= 0.45 or (alpha_min == 255 and alpha_max == 255),
         "strong_canvas": strong_canvas,
     }
@@ -634,6 +745,115 @@ def remove_edge_background(
         "removed_fraction": removed / (width * height),
     }
     return rgba, stats
+
+
+def remove_large_flat_backdrop(
+    image: Image.Image,
+    *,
+    background: tuple[int, int, int],
+    tolerance: int = 12,
+    minimum_area_fraction: float = 0.005,
+) -> tuple[Image.Image, dict]:
+    """Remove large connected flat-color backdrops embedded inside a visual.
+
+    This is intentionally opt-in. A qualifying component must be large, must
+    sit inside an almost fully opaque rectangular picture footprint, and must
+    leave non-background foreground inside that footprint. Small same-color
+    details such as text, pupils, rules, and arrowheads remain untouched.
+    """
+    if not 0 <= tolerance <= 255:
+        raise ValueError("Tolerance must be between 0 and 255")
+    if not 0 < minimum_area_fraction < 1:
+        raise ValueError("Minimum area fraction must be between 0 and 1")
+
+    rgba = image.convert("RGBA")
+    width, height = rgba.size
+    pixels = rgba.load()
+    total = width * height
+    candidates = bytearray(total)
+    for y in range(height):
+        row = y * width
+        for x in range(width):
+            red, green, blue, alpha = pixels[x, y]
+            if alpha >= 245 and _color_distance((red, green, blue), background) <= tolerance:
+                candidates[row + x] = 1
+
+    seen = bytearray(total)
+    removed_components = 0
+    removed_pixels = 0
+    qualifying_boxes: list[list[int]] = []
+    minimum_pixels = max(64, round(total * minimum_area_fraction))
+    for start, enabled in enumerate(candidates):
+        if not enabled or seen[start]:
+            continue
+        seen[start] = 1
+        queue = deque([start])
+        component: list[int] = []
+        start_y, start_x = divmod(start, width)
+        min_x = max_x = start_x
+        min_y = max_y = start_y
+        while queue:
+            position = queue.popleft()
+            component.append(position)
+            y, x = divmod(position, width)
+            min_x = min(min_x, x)
+            max_x = max(max_x, x)
+            min_y = min(min_y, y)
+            max_y = max(max_y, y)
+            if x:
+                neighbor = position - 1
+                if candidates[neighbor] and not seen[neighbor]:
+                    seen[neighbor] = 1
+                    queue.append(neighbor)
+            if x + 1 < width:
+                neighbor = position + 1
+                if candidates[neighbor] and not seen[neighbor]:
+                    seen[neighbor] = 1
+                    queue.append(neighbor)
+            if y:
+                neighbor = position - width
+                if candidates[neighbor] and not seen[neighbor]:
+                    seen[neighbor] = 1
+                    queue.append(neighbor)
+            if y + 1 < height:
+                neighbor = position + width
+                if candidates[neighbor] and not seen[neighbor]:
+                    seen[neighbor] = 1
+                    queue.append(neighbor)
+
+        if len(component) < minimum_pixels:
+            continue
+        box_width = max_x - min_x + 1
+        box_height = max_y - min_y + 1
+        if min(box_width, box_height) < 8:
+            continue
+        box_area = box_width * box_height
+        opaque_pixels = 0
+        for y in range(min_y, max_y + 1):
+            for x in range(min_x, max_x + 1):
+                opaque_pixels += pixels[x, y][3] >= 245
+        opaque_density = opaque_pixels / box_area
+        background_density = len(component) / box_area
+        if opaque_density < 0.92 or not 0.15 <= background_density <= 0.70:
+            continue
+
+        for position in component:
+            y, x = divmod(position, width)
+            red, green, blue, _ = pixels[x, y]
+            pixels[x, y] = (red, green, blue, 0)
+        removed_components += 1
+        removed_pixels += len(component)
+        qualifying_boxes.append([min_x, min_y, max_x + 1, max_y + 1])
+
+    return rgba, {
+        "background": "#" + "".join(f"{channel:02x}" for channel in background),
+        "tolerance": tolerance,
+        "minimum_area_fraction": minimum_area_fraction,
+        "removed_components": removed_components,
+        "removed_pixels": removed_pixels,
+        "removed_fraction": removed_pixels / total,
+        "boxes": qualifying_boxes,
+    }
 
 
 def trim_transparent(image: Image.Image, padding: int = 0) -> Image.Image:

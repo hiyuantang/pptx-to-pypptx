@@ -1,7 +1,8 @@
-"""Microsoft PowerPoint-native rendering for lecture-note selections on macOS."""
+"""Microsoft PowerPoint-native PNG capture for lecture-note selections on macOS."""
 
 from __future__ import annotations
 
+import hashlib
 import platform
 import shutil
 import subprocess
@@ -159,12 +160,20 @@ def _run_clipboard_helper(
     )
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _require_powerpoint_toolchain() -> None:
     if platform.system() != "Darwin":
         raise PowerPointRenderError("PowerPoint-native lecture-asset export requires macOS")
     if not Path("/Applications/Microsoft PowerPoint.app").exists():
         raise PowerPointRenderError("Microsoft PowerPoint is not installed in /Applications")
-    for executable in ("open", "osascript", "swift", "pdftocairo"):
+    for executable in ("open", "osascript", "swift"):
         if not shutil.which(executable):
             raise PowerPointRenderError(f"Required executable not found: {executable}")
 
@@ -175,16 +184,13 @@ def export_powerpoint_selection(
     slide: int,
     shape_indices: list[int],
     output_png: Path,
-    dpi: int,
 ) -> None:
-    """Have PowerPoint copy requested objects without saving any PPTX change."""
+    """Copy requested PowerPoint objects and store its native transparent PNG bytes."""
     _require_powerpoint_toolchain()
     pptx_path = Path(pptx_path).resolve()
     output_png = Path(output_png).resolve()
     if not pptx_path.exists():
         raise FileNotFoundError(f"Target PPTX not found: {pptx_path}")
-    if dpi <= 0:
-        raise ValueError("DPI must be positive")
     if not shape_indices:
         raise ValueError("Provide at least one PowerPoint shape index")
 
@@ -192,11 +198,12 @@ def export_powerpoint_selection(
     if not helper.exists():
         raise PowerPointRenderError(f"Clipboard helper not found: {helper}")
 
+    source_digest = _sha256(pptx_path)
     output_png.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmpdir:
         scratch = Path(tmpdir)
         snapshot = scratch / "clipboard.plist"
-        native_pdf = scratch / "selection.pdf"
+        native_png = scratch / "selection.png"
         module_cache = scratch / "swift-module-cache"
         module_cache.mkdir()
         _run_clipboard_helper(helper, module_cache, "snapshot", snapshot)
@@ -253,20 +260,24 @@ def export_powerpoint_selection(
                     "PowerPoint did not copy the isolated selection"
                 )
 
-            pdf_deadline = time.monotonic() + 10
-            last_pdf_error: PowerPointRenderError | None = None
-            while time.monotonic() < pdf_deadline:
+            png_deadline = time.monotonic() + 10
+            last_png_error: PowerPointRenderError | None = None
+            while time.monotonic() < png_deadline:
                 try:
                     _run_clipboard_helper(
-                        helper, module_cache, "write-pdf", native_pdf
+                        helper, module_cache, "write-png", native_png
                     )
                     break
                 except PowerPointRenderError as exc:
-                    last_pdf_error = exc
+                    last_png_error = exc
                     time.sleep(0.2)
-            if not native_pdf.exists():
-                raise last_pdf_error or PowerPointRenderError(
-                    "PowerPoint clipboard did not provide a PDF representation"
+            if not native_png.exists():
+                raise last_png_error or PowerPointRenderError(
+                    "PowerPoint clipboard did not provide a native PNG representation"
+                )
+            if native_png.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
+                raise PowerPointRenderError(
+                    "PowerPoint clipboard PNG representation has an invalid signature"
                 )
         except BaseException as exc:
             primary_error = exc
@@ -284,19 +295,10 @@ def export_powerpoint_selection(
                 if primary_error is None:
                     raise
 
-        prefix = output_png.with_suffix("")
-        _run(
-            [
-                "pdftocairo",
-                "-png",
-                "-transp",
-                "-singlefile",
-                "-r",
-                str(dpi),
-                str(native_pdf),
-                str(prefix),
-            ],
-            timeout=60,
-        )
+        if _sha256(pptx_path) != source_digest:
+            raise PowerPointRenderError(
+                "PowerPoint changed the source PPTX during lecture-asset capture"
+            )
+        shutil.copyfile(native_png, output_png)
         if not output_png.exists():
-            raise PowerPointRenderError("PowerPoint PDF rasterization produced no PNG")
+            raise PowerPointRenderError("PowerPoint native PNG capture produced no file")

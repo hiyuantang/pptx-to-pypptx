@@ -31,7 +31,7 @@ Replace `<pptx-to-pypptx-dir>` below with the directory that contains this `SKIL
 - Python with `uv`.
 - These packages in the **project-root** environment (add to `pyproject.toml`/`requirements.txt`, then `uv sync` from the project root):
   - `python-pptx>=1.0.0`, `cairosvg>=2.0`, `pillow>=10.0`, `pillow-heif>=1.0`
-- Microsoft PowerPoint on macOS, Swift, and Poppler (`pdftocairo`) for lecture-note object exports; Pandoc for standalone lecture-note HTML.
+- Microsoft PowerPoint on macOS for direct transparent-PNG lecture-note object exports; Pandoc for standalone lecture-note HTML.
 
 ## Project layout this skill produces
 
@@ -74,9 +74,9 @@ my-deck/
 | `extract_slide.py` | Dump a slide's shape IDs, names, hierarchy, position, size, text, fill, font, z-order, and `[HIDDEN]` state, plus any **PowerPoint comments**. Use `--verbose` for detail and `--json` for machine output. Accepts `all`. |
 | `extract_notes.py` | Export slide-numbered speaker notes directly from a `.pptx` (`--target`) or generated `slides/*.py` (`--project-dir`). Review the corresponding source slides in Microsoft PowerPoint. |
 | `extract_lecture_assets.py` | Extract Markdown-compatible embedded visual candidates from selected slides without flattening existing transparency. Deduplicate them and write a provenance manifest with slide usage, transforms, exact repeats, composite render candidates, and unresolved media. |
-| `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster or selected native objects (`--shape-ids`). It opens the deck in PowerPoint, temporarily hides unselected objects only in memory, copies the exact visible selection, restores visibility, and closes without saving. It then trims the transparent exterior, protects unsupported source-white details, preserves enclosed white-filled illustrations, and prints the source-relative percentage width for the notes. No PPTX package is rewritten; close the deck before running it. |
+| `prepare_lecture_asset.py` | Prepare one PNG from an extracted raster or selected native objects (`--shape-ids`). It opens the deck in PowerPoint, temporarily isolates and copies the requested objects only in memory, stores PowerPoint's native transparent PNG representation without conversion, and closes without saving. It then trims the transparent exterior, can remove an explicitly identified flat cutout backdrop, protects unsupported source-white details, preserves enclosed white-filled illustrations, and prints the source-relative percentage width for the notes. No PPTX package is rewritten; close the deck before running it. |
 | `finalize_lecture_notes.py` | Remove marked temporary slide previews and internal source-slide provenance from an edited draft. Refuse unedited `# Speaker Notes:` or `## Slide N` structure. |
-| `validate_lecture_notes.py` | Validate source-slide, source-detail, and narrative coverage; require exact speaker-note anchors for every non-stage narrative slide; require the visual ledger to account for every selected source slide; reject prose substitution, technical or contrast-based omission, and reclassification of unique teaching scenes/analogies/diagrams as nonvisual; and verify that exact-repeat omissions do not change the source labels or worked example. It also checks explicit source-relative image widths, the clickable nested Table of Contents, math delimiters, asset hygiene, true transparency, white-page contrast, CSS backings, and retained slide canvases. Its JSON report embeds both ledgers with hashes so review survives scratch cleanup. |
+| `validate_lecture_notes.py` | Validate that every selected source slide and every slide with speaker narrative has a claim-level content-ledger account; report source/final word counts as diagnostics only; require the visual ledger to account for every selected source slide; reject prose substitution, unresolved technical omission, and reclassification of unique teaching scenes/analogies/diagrams as nonvisual; and verify that exact-repeat omissions do not change the source labels or worked example. It also checks explicit source-relative image widths, the clickable nested Table of Contents, math delimiters, asset hygiene, true transparency, white-page contrast, CSS backings, and retained slide canvases. It exits nonzero for any error or warning, and its JSON report embeds both ledgers with hashes so review survives scratch cleanup. |
 | `build_lecture_html.py` | Build the final Markdown into deterministic white-background standalone HTML, embed every final asset, and byte-verify each embedded payload. |
 | `add_comment.py` | Leave a **Claude-authored** comment on a slide (`--project-dir`, `--slide`, `--text`). Adds a `shapes.add_comment(...)` call to the slide's file so it attaches on the next `build_deck.py`. Use it when your edit is substantial, fixes a perceived error, or addresses an existing comment — see **Annotating your own changes** below. |
 | `migrate_comments.py` | One-time: move a pre-existing project's `comments/` XML store into its slide files (`--project-dir`, `--apply`). Reads the built deck as the source of truth. Only needed for projects scaffolded before comments moved into `slides/*.py`. |
@@ -128,7 +128,7 @@ uv run python <pptx-to-pypptx-dir>/scripts/extract_slide.py \
   "<target.pptx>" 12 --json --verbose
 uv run python <pptx-to-pypptx-dir>/scripts/prepare_lecture_asset.py \
   --target "<target.pptx>" --slide 12 --shape-ids 7,9,10,12 \
-  --output lecture-notes-assets/model-flow.png --dpi 300 --padding 20
+  --output lecture-notes-assets/model-flow.png --padding 20
 
 uv run python <pptx-to-pypptx-dir>/scripts/finalize_lecture_notes.py \
   /tmp/lecture-notes.draft.md --output lecture-notes.md

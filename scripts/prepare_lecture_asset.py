@@ -11,6 +11,7 @@ from helpers.lecture_assets import (
     add_light_background_underlay,
     parse_hex_color,
     remove_edge_background,
+    remove_large_flat_backdrop,
     trim_transparent,
 )
 from helpers.lecture_shapes import (
@@ -27,7 +28,6 @@ def load_source_image(
     target: Path | None,
     slide: int | None,
     shape_ids: list[int] | None,
-    dpi: int,
 ) -> tuple[Image.Image, dict | None]:
     if input_image is not None:
         try:
@@ -57,11 +57,10 @@ def load_source_image(
             slide=selection_info["slide"],
             shape_indices=selection_info["selected_shape_indices"],
             output_png=rendered,
-            dpi=dpi,
         )
         with Image.open(rendered) as image:
             result = image.convert("RGBA")
-        selection_info["renderer"] = "Microsoft PowerPoint native clipboard"
+        selection_info["renderer"] = "Microsoft PowerPoint native PNG export"
     return result, selection_info
 
 
@@ -108,13 +107,19 @@ def main() -> None:
         ),
     )
     parser.add_argument("--output", required=True, help="Output PNG")
-    parser.add_argument("--dpi", type=int, default=300, help="PPTX render DPI (default: 300)")
     parser.add_argument(
         "--transparent",
         action="store_true",
         help="Remove only edge-connected pixels near a flat background color",
     )
     parser.add_argument("--background", help="Explicit background color as #RGB or #RRGGBB")
+    parser.add_argument(
+        "--remove-flat-backdrop",
+        help=(
+            "Remove a large connected flat-color rectangle embedded behind a cutout "
+            "subject, using #RGB or #RRGGBB; inspect the result"
+        ),
+    )
     parser.add_argument(
         "--tolerance",
         type=int,
@@ -147,17 +152,30 @@ def main() -> None:
         parser.error("--output must end in .png")
     if output.exists() and not args.overwrite:
         raise FileExistsError(f"Output already exists: {output}")
-    if args.dpi <= 0:
-        parser.error("--dpi must be positive")
-
     requested_background = parse_hex_color(args.background) if args.background else None
+    flat_background = (
+        parse_hex_color(args.remove_flat_backdrop)
+        if args.remove_flat_backdrop
+        else None
+    )
     image, selection_info = load_source_image(
         input_image=input_image,
         target=target,
         slide=args.slide,
         shape_ids=args.shape_ids,
-        dpi=args.dpi,
     )
+    flat_stats = None
+    if flat_background is not None:
+        image, flat_stats = remove_large_flat_backdrop(
+            image,
+            background=flat_background,
+            tolerance=args.tolerance,
+        )
+        if not flat_stats["removed_components"]:
+            raise RuntimeError(
+                "No qualifying flat backdrop was removed; verify the requested color "
+                "instead of weakening the safeguard"
+            )
     transparent = args.transparent
     trim = args.trim or bool(args.shape_ids)
     prepared, stats = prepare_asset(
@@ -187,7 +205,7 @@ def main() -> None:
             )
         )
         print(f"Selected slide {selection_info['slide']} shape(s): {selected}")
-        print("Rendered the exact selection through Microsoft PowerPoint's native clipboard.")
+        print("Captured PowerPoint's native transparent PNG for the exact selection.")
         if "recommended_width_percent" in selection_info:
             width = selection_info["recommended_width_percent"]
             print(
@@ -198,6 +216,12 @@ def main() -> None:
         print(
             f"Removed {stats['removed_fraction']:.1%} edge-connected background "
             f"using {stats['background']} at tolerance {stats['tolerance']}."
+        )
+    if flat_stats:
+        print(
+            f"Removed {flat_stats['removed_components']} large flat backdrop component(s) "
+            f"({flat_stats['removed_fraction']:.1%} of captured pixels) using "
+            f"{flat_stats['background']}."
         )
     if contrast_stats and contrast_stats["applied"]:
         print(
