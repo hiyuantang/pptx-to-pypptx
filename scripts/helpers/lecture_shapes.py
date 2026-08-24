@@ -8,6 +8,7 @@ from helpers.pptx_utils import count_slides
 
 
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _STRUCTURAL_TAGS = {f"{{{P}}}nvGrpSpPr", f"{{{P}}}grpSpPr"}
 
 
@@ -44,9 +45,35 @@ def _shape_identity(element: ET.Element) -> tuple[int, str] | None:
     return shape_id, identity.get("name", "")
 
 
-def _shape_inventory(sp_tree: ET.Element) -> dict[int, tuple[str, int]]:
-    """Return selectable top-level shape IDs with names and PowerPoint indexes."""
-    inventory: dict[int, tuple[str, int]] = {}
+def _shape_box(element: ET.Element) -> tuple[int, int, int, int] | None:
+    """Return a top-level shape's OOXML box as ``(x, y, width, height)``."""
+
+    if element.tag == f"{{{P}}}grpSp":
+        xfrm = element.find(f"{{{P}}}grpSpPr/{{{A}}}xfrm")
+    elif element.tag == f"{{{P}}}graphicFrame":
+        xfrm = element.find(f"{{{P}}}xfrm")
+    else:
+        xfrm = element.find(f"{{{P}}}spPr/{{{A}}}xfrm")
+    if xfrm is None:
+        return None
+    off = xfrm.find(f"{{{A}}}off")
+    ext = xfrm.find(f"{{{A}}}ext")
+    if off is None or ext is None:
+        return None
+    try:
+        return (
+            int(off.get("x", "0")),
+            int(off.get("y", "0")),
+            int(ext.get("cx", "0")),
+            int(ext.get("cy", "0")),
+        )
+    except ValueError:
+        return None
+
+
+def _shape_inventory(sp_tree: ET.Element) -> dict[int, dict]:
+    """Return selectable top-level shape IDs, names, indexes, and geometry."""
+    inventory: dict[int, dict] = {}
     shape_index = 0
     for element in list(sp_tree):
         if element.tag in _STRUCTURAL_TAGS:
@@ -55,8 +82,48 @@ def _shape_inventory(sp_tree: ET.Element) -> dict[int, tuple[str, int]]:
         identity = _shape_identity(element)
         if identity is not None:
             shape_id, name = identity
-            inventory.setdefault(shape_id, (name, shape_index))
+            inventory.setdefault(
+                shape_id,
+                {"name": name, "index": shape_index, "box": _shape_box(element)},
+            )
     return inventory
+
+
+def _slide_size(archive: zipfile.ZipFile) -> tuple[int, int] | None:
+    try:
+        presentation = ET.fromstring(archive.read("ppt/presentation.xml"))
+    except (KeyError, ET.ParseError):
+        return None
+    size = presentation.find(f".//{{{P}}}sldSz")
+    if size is None:
+        return None
+    try:
+        return int(size.get("cx", "0")), int(size.get("cy", "0"))
+    except ValueError:
+        return None
+
+
+def _selection_geometry(
+    inventory: dict[int, dict],
+    shape_ids: list[int],
+    slide_size: tuple[int, int] | None,
+) -> dict:
+    boxes = [inventory[shape_id]["box"] for shape_id in shape_ids]
+    boxes = [box for box in boxes if box is not None and box[2] > 0 and box[3] > 0]
+    if not boxes or slide_size is None or min(slide_size) <= 0:
+        return {}
+    left = min(box[0] for box in boxes)
+    top = min(box[1] for box in boxes)
+    right = max(box[0] + box[2] for box in boxes)
+    bottom = max(box[1] + box[3] for box in boxes)
+    width_fraction = min(1.0, max(0.0, (right - left) / slide_size[0]))
+    height_fraction = min(1.0, max(0.0, (bottom - top) / slide_size[1]))
+    return {
+        "source_box": [left, top, right - left, bottom - top],
+        "source_width_fraction": width_fraction,
+        "source_height_fraction": height_fraction,
+        "recommended_width_percent": max(1, min(100, round(width_fraction * 100))),
+    }
 
 
 def resolve_slide_shape_selection(
@@ -85,6 +152,7 @@ def resolve_slide_shape_selection(
             root = ET.fromstring(archive.read(slide_member))
         except KeyError as exc:
             raise ValueError(f"PPTX is missing {slide_member}") from exc
+        slide_size = _slide_size(archive)
     sp_tree = root.find(f".//{{{P}}}spTree")
     if sp_tree is None:
         raise ValueError(f"Slide {slide} has no shape tree")
@@ -94,8 +162,8 @@ def resolve_slide_shape_selection(
     missing = sorted(selected - set(inventory))
     if missing:
         available = ", ".join(
-            f"{shape_id} ({name or 'unnamed'})"
-            for shape_id, (name, _) in sorted(inventory.items())
+            f"{shape_id} ({item['name'] or 'unnamed'})"
+            for shape_id, item in sorted(inventory.items())
         )
         raise ValueError(
             f"Top-level shape ID(s) not found on slide {slide}: "
@@ -107,7 +175,8 @@ def resolve_slide_shape_selection(
     return {
         "slide": slide,
         "shape_ids": shape_ids,
-        "shape_names": [inventory[shape_id][0] for shape_id in shape_ids],
-        "selected_shape_indices": [inventory[shape_id][1] for shape_id in shape_ids],
+        "shape_names": [inventory[shape_id]["name"] for shape_id in shape_ids],
+        "selected_shape_indices": [inventory[shape_id]["index"] for shape_id in shape_ids],
         "selected_top_level_shapes": len(shape_ids),
+        **_selection_geometry(inventory, shape_ids, slide_size),
     }

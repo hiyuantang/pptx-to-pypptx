@@ -7,9 +7,12 @@ import json
 import re
 import sys
 import unicodedata
+import zipfile
 from collections.abc import Iterable
+from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+from xml.etree import ElementTree as ET
 
 from helpers.lecture_assets import (
     inspect_canvas_risk,
@@ -100,6 +103,7 @@ VISUAL_LEDGER_RESOLVED_REEXPORT = re.compile(
 IMAGE_BACKGROUND_STYLE = re.compile(
     r"(?i)(?:^|;)\s*background(?:-color|-image)?\s*:"
 )
+SOURCE_RELATIVE_WIDTH = re.compile(r"^\s*(\d+(?:\.\d+)?)%\s*$")
 SOURCE_SLIDE_MARKER = re.compile(
     r"(?i)<!--[ \t]*lecture-source-slide[ \t]*:[ \t]*(\d+)[ \t]*-->"
 )
@@ -175,6 +179,35 @@ def _validate_image_styles(text: str) -> list[str]:
                 "Image CSS must not paint a rectangular background behind a transparent "
                 f"visual: {source}; preserve contrast inside the asset with source-native "
                 "backing shapes or a tightly localized underlay"
+            )
+    return errors
+
+
+def _validate_image_sizing(text: str) -> list[str]:
+    """Require explicit source-relative widths in learner-facing Markdown."""
+
+    errors: list[str] = []
+    for match in MARKDOWN_IMAGE_LINK.finditer(text):
+        target = _link_target(match.group(2))
+        errors.append(
+            "Lecture visual must preserve its source-relative slide size with a raw HTML "
+            f'<img> tag and an explicit percentage width: {target}'
+        )
+    for tag_match in HTML_IMAGE_TAG.finditer(text):
+        attributes = _html_attributes(tag_match.group(0))
+        source = attributes.get("src", "(missing src)")
+        width = attributes.get("width")
+        match = SOURCE_RELATIVE_WIDTH.fullmatch(width or "")
+        if match is None:
+            errors.append(
+                "Raw HTML lecture image must have an explicit percentage width that "
+                f"preserves its size relative to the source slide: {source}"
+            )
+            continue
+        numeric_width = float(match.group(1))
+        if not 0 < numeric_width <= 100:
+            errors.append(
+                f"Raw HTML lecture image width must be greater than 0% and at most 100%: {source}"
             )
     return errors
 
@@ -421,6 +454,46 @@ def _parse_slide_set(value: str) -> set[int]:
     return slides
 
 
+def _representative_slide_words(source_pptx: Path, slides: set[int]) -> tuple[int, list[str]]:
+    """Return the text-richest slide in a visual family for repeat checking."""
+
+    best_slide = 0
+    best_words: list[str] = []
+    with zipfile.ZipFile(source_pptx, "r") as archive:
+        for slide in sorted(slides):
+            try:
+                root = ET.fromstring(archive.read(f"ppt/slides/slide{slide}.xml"))
+            except (KeyError, ET.ParseError):
+                continue
+            words: list[str] = []
+            for node in root.iter("{http://schemas.openxmlformats.org/drawingml/2006/main}t"):
+                words.extend(
+                    word
+                    for word in re.findall(r"[a-z0-9]+", (node.text or "").lower())
+                    if not word.isdigit()
+                )
+            if len(words) > len(best_words):
+                best_slide = slide
+                best_words = words
+    return best_slide, best_words
+
+
+def _visual_repeat_text_similarity(
+    source_pptx: Path,
+    omitted_slides: set[int],
+    retained_slides: set[int],
+) -> tuple[float | None, int, int]:
+    omitted_slide, omitted_words = _representative_slide_words(source_pptx, omitted_slides)
+    retained_slide, retained_words = _representative_slide_words(source_pptx, retained_slides)
+    if not omitted_words or not retained_words:
+        return None, omitted_slide, retained_slide
+    return (
+        SequenceMatcher(None, omitted_words, retained_words, autojunk=False).ratio(),
+        omitted_slide,
+        retained_slide,
+    )
+
+
 def _find_ledger_header(
     lines: list[str],
     aliases: dict[str, tuple[str, ...]],
@@ -661,6 +734,19 @@ def _validate_source_and_content(
                 "Content coverage ledger references out-of-range slide(s): "
                 + ", ".join(map(str, extra))
             )
+        required_detail_slides = {
+            slide
+            for slide in expected_markers
+            if _source_narrative_words(source_sections.get(slide, ""))
+        }
+        missing_narrative_slides = sorted(required_detail_slides - detail_slides)
+        if missing_narrative_slides:
+            errors.append(
+                "Content ledger and final notes omit substantive speaker narrative from "
+                "source slide(s): "
+                + ", ".join(map(str, missing_narrative_slides))
+                + "; only slides with no narrative after stage-direction removal may be omitted"
+            )
         summary["content_detail_slides"] = len(detail_slides)
 
     source_words = summary["source_narrative_words"]
@@ -697,6 +783,7 @@ def _validate_visual_ledger(
     *,
     linked_files: set[Path],
     expected_slides: set[int] | None = None,
+    source_pptx: Path | None = None,
 ) -> tuple[list[str], list[str], dict[str, int]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -729,6 +816,8 @@ def _validate_visual_ledger(
         ], warnings, summary
 
     kept_assets: set[str] = set()
+    kept_asset_slides: dict[str, set[int]] = {}
+    exact_repeat_rows: list[tuple[int, set[int], str]] = []
     covered_slides: set[int] = set()
     started = False
     for index in range(header_index + 1, len(lines)):
@@ -777,6 +866,8 @@ def _validate_visual_ledger(
                     f"Visual ledger keep row {index + 1} must record its final asset filename"
                 )
             kept_assets.update(row_assets)
+            for asset in row_assets:
+                kept_asset_slides.setdefault(asset, set()).update(row_slides)
             if (
                 VISUAL_LEDGER_UNRESOLVED_DISCARD.search(reason)
                 and not VISUAL_LEDGER_RESOLVED_REEXPORT.search(reason)
@@ -805,6 +896,8 @@ def _validate_visual_ledger(
             )
         else:
             summary["omitted"] += 1
+            if VISUAL_LEDGER_EXACT_REPEAT.search(reason):
+                exact_repeat_rows.append((index + 1, row_slides, reason))
             if VISUAL_LEDGER_RENDER_FAILURE.search(reason):
                 errors.append(
                     f"Visual ledger omit row {index + 1} cites a rendering or extraction failure; "
@@ -838,6 +931,31 @@ def _validate_visual_ledger(
                         "only for an exact or near-exact repetition of another retained visual "
                         "asset; Markdown, prose, tables, equations, and lists do not qualify"
                     )
+
+    for row_number, omitted_slides, reason in exact_repeat_rows:
+        named_assets = set(VISUAL_LEDGER_MEDIA.findall(reason))
+        retained_matches = sorted(named_assets & set(kept_asset_slides))
+        if not retained_matches:
+            errors.append(
+                f"Visual ledger omit row {row_number} claims an exact repeat but does not "
+                "name a retained visual asset from a keep row"
+            )
+            continue
+        if source_pptx is None or not Path(source_pptx).exists():
+            continue
+        retained_asset = retained_matches[0]
+        similarity, omitted_slide, retained_slide = _visual_repeat_text_similarity(
+            Path(source_pptx),
+            omitted_slides,
+            kept_asset_slides[retained_asset],
+        )
+        if similarity is not None and similarity < 0.55:
+            errors.append(
+                f"Visual ledger omit row {row_number} claims an exact repeat of "
+                f"{retained_asset}, but representative source slides {omitted_slide} and "
+                f"{retained_slide} have different labels or worked examples "
+                f"(text similarity {similarity:.1%}); retain both visuals"
+            )
 
     if summary["rows"] == 0:
         errors.append("Visual coverage ledger contains no candidate rows")
@@ -961,6 +1079,7 @@ def validate_lecture_notes(
     image_references, image_reference_errors = _image_references(prose)
     errors.extend(image_reference_errors)
     errors.extend(_validate_image_styles(prose))
+    errors.extend(_validate_image_sizing(prose))
     if not image_references:
         warnings.append("No lecture-note image links found")
 
@@ -1138,6 +1257,7 @@ def validate_lecture_notes(
             visual_ledger_path,
             linked_files=linked_files,
             expected_slides=expected_visual_slides,
+            source_pptx=Path(source_pptx) if source_pptx is not None else None,
         )
         errors.extend(ledger_errors)
         warnings.extend(ledger_warnings)
