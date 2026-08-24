@@ -20,6 +20,12 @@ IMAGE_SRC = re.compile(
     r'(?P<src>[^"\']+)(?P=quote)(?P<suffix>[^>]*>)',
     re.IGNORECASE,
 )
+HTML_IMAGE_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
+IMAGE_DESCRIPTION = re.compile(
+    r"<details\b(?=[^>]*\bclass=[\"'][^\"']*\bimage-description\b[^\"']*[\"'])"
+    r"[^>]*>.*?<summary\b[^>]*>\s*Image description\s*</summary>.*?</details\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
 WHITE_STYLE = """<style>
   :root {
     color-scheme: only light;
@@ -73,6 +79,23 @@ WHITE_STYLE = """<style>
   th, td { padding: 0.72rem 0.8rem; border: 1px solid var(--line); vertical-align: top; }
   th { color: #ffffff; background: #293238; text-align: left; }
   img { filter: none; }
+  details.image-description {
+    max-width: 78ch;
+    margin: -0.7rem 0 2rem;
+    border: 1px solid var(--line);
+    border-radius: 0.7rem;
+    background: var(--panel);
+    color: var(--text);
+  }
+  details.image-description > summary {
+    cursor: pointer;
+    padding: 0.65rem 0.9rem;
+    color: var(--accent-2);
+    font-weight: 650;
+  }
+  details.image-description[open] > summary { border-bottom: 1px solid var(--line); }
+  details.image-description > :not(summary) { margin-left: 0.9rem; margin-right: 0.9rem; }
+  details.image-description > :last-child { margin-bottom: 0.9rem; }
   .math { color: var(--text); }
   nav#TOC, #table-of-contents + ul {
     padding: 1.25rem 1.5rem;
@@ -167,6 +190,17 @@ def _embed_assets(source: str, *, markdown: Path, assets_dir: Path) -> tuple[str
     return IMAGE_SRC.sub(replace, source), embedded
 
 
+def _validate_expandable_image_descriptions(source: str) -> int:
+    image_count = len(HTML_IMAGE_TAG.findall(source))
+    description_count = len(IMAGE_DESCRIPTION.findall(source))
+    if description_count != image_count:
+        raise ValueError(
+            "Standalone HTML requires one expandable Image description block per image: "
+            f"images={image_count}, descriptions={description_count}"
+        )
+    return description_count
+
+
 def build_lecture_html(markdown: Path, assets_dir: Path) -> tuple[str, int]:
     markdown = Path(markdown).resolve()
     assets_dir = Path(assets_dir).resolve()
@@ -179,6 +213,7 @@ def build_lecture_html(markdown: Path, assets_dir: Path) -> tuple[str, int]:
         markdown,
         title=_plain_title(markdown_text, markdown.stem),
     )
+    _validate_expandable_image_descriptions(rendered)
     embedded_html, embedded = _embed_assets(
         rendered,
         markdown=markdown,
@@ -234,7 +269,10 @@ def main() -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(document, encoding="utf-8")
     print(f"Wrote white standalone lecture notes to {output}")
-    print(f"Embedded and byte-verified {asset_count} final asset(s).")
+    print(
+        f"Embedded and byte-verified {asset_count} final asset(s) with expandable "
+        "image descriptions."
+    )
 
 
 if __name__ == "__main__":

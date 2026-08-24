@@ -55,10 +55,25 @@ def _lecture_markdown(body: str = "") -> str:
     )
 
 
-def _sized_image(filename: str, alt: str = "Concept diagram", width: str = "50%") -> str:
+def _image_description(text: str = "The diagram shows the complete concept and its labeled relationships.") -> str:
+    return (
+        '<details class="image-description">\n'
+        '<summary>Image description</summary>\n'
+        f'<p>{text}</p>\n'
+        '</details>'
+    )
+
+
+def _sized_image(
+    filename: str,
+    alt: str = "Concept diagram",
+    width: str = "50%",
+    description: str = "The diagram shows the complete concept and its labeled relationships.",
+) -> str:
     return (
         f'<img src="lecture-notes-assets/{filename}" alt="{alt}" '
-        f'width="{width}" />'
+        f'width="{width}" />\n\n'
+        f'{_image_description(description)}'
     )
 
 
@@ -758,6 +773,46 @@ Concept prose.
         self.assertNotIn("color-scheme: dark", document)
         self.assertIn(f"data:image/png;base64,{encoded}", document)
         self.assertIn('data-asset="concept.png"', document)
+        self.assertIn('<details class="image-description">', document)
+        self.assertIn("<summary>Image description</summary>", document)
+
+    def test_three_images_keep_expandable_descriptions_in_markdown_and_html(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            blocks = []
+            for index in range(1, 4):
+                filename = f"concept-{index}.png"
+                Image.new("RGBA", (8, 6), (20 * index, 40, 60, 0)).save(
+                    assets / filename
+                )
+                blocks.append(
+                    _sized_image(
+                        filename,
+                        f"Concept {index}",
+                        description=(
+                            f"Concept {index} moves from its labeled input on the left "
+                            "to its labeled output on the right."
+                        ),
+                    )
+                )
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown("\n\n".join(blocks)),
+                encoding="utf-8",
+            )
+
+            markdown_text = markdown.read_text(encoding="utf-8")
+            document, asset_count = build_lecture_html(markdown, assets)
+            validation = validate_lecture_notes(markdown, assets)
+
+        self.assertEqual(markdown_text.count('<details class="image-description">'), 3)
+        self.assertEqual(asset_count, 3)
+        self.assertEqual(document.count('<details class="image-description">'), 3)
+        self.assertEqual(document.count("<summary>Image description</summary>"), 3)
+        self.assertEqual(validation["errors"], [])
+        self.assertEqual(validation["summary"]["image_descriptions"], 3)
 
     def test_validator_accepts_source_sized_raw_html_image(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -773,7 +828,10 @@ Concept prose.
                     '<img src="lecture-notes-assets/concept.png" '
                     'alt="Concept diagram" width="42.50%" '
                     'style="display: block; width: 42.50%; max-width: 100%; '
-                    'height: auto; margin: 1.6rem auto;" />'
+                    'height: auto; margin: 1.6rem auto;" />\n\n'
+                    + _image_description(
+                        "The labeled concept flows from the input to the output."
+                    )
                 ),
                 encoding="utf-8",
             )
@@ -786,7 +844,33 @@ Concept prose.
         self.assertEqual(validation["errors"], [])
         self.assertEqual(validation["warnings"], [])
         self.assertEqual(validation["summary"]["image_links"], 1)
+        self.assertEqual(validation["summary"]["image_descriptions"], 1)
         self.assertEqual(validation["summary"]["linked_assets"], 1)
+
+    def test_validator_rejects_missing_image_description(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(
+                assets / "concept.png"
+            )
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(
+                    '<img src="lecture-notes-assets/concept.png" '
+                    'alt="Concept diagram" width="42.50%" />'
+                ),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(markdown, assets)
+
+        self.assertIn(
+            "Image is missing a detailed Image description block: "
+            "lecture-notes-assets/concept.png",
+            validation["errors"],
+        )
 
     def test_validator_rejects_unsized_markdown_image(self):
         with tempfile.TemporaryDirectory() as tmpdir:

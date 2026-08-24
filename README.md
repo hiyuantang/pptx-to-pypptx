@@ -147,6 +147,11 @@ PNG on the clipboard is captured with PowerPoint's own Save as Picture command.
 Preserve the source object's relative slide width with a responsive raw HTML
 `<img>` tag when plain Markdown would enlarge it. Inspect each asset on the white
 notes page at that delivered width and compare it directly with the source slide.
+Follow each image with a concise alt attribute and a self-contained
+`<details class="image-description">` block that explains its meaningful labels,
+arrows, layout, values, and relationships. The description may overlap the main
+notes intentionally for accessibility. It stays in the canonical Markdown and
+the HTML builder presents it as an expandable disclosure.
 The helper turns otherwise-unbacked light text solid black without adding an
 outline, halo, or background; it preserves white text on purposeful gray, dark,
 or colored panels. If a cutout retains an irrelevant exterior rectangle, rerun
