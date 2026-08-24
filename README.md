@@ -142,13 +142,14 @@ uv run python scripts/prepare_lecture_asset.py \
 
 The selected-shape command keeps native pictures, shapes, arrows, and text,
 copies the exact isolated selection in Microsoft PowerPoint, and stores its
-native transparent PNG representation without conversion. Preserve the source
-object's relative slide width with a responsive raw HTML `<img>` tag when plain
-Markdown would enlarge it. Inspect each asset at that delivered width on light,
-dark, and checkerboard backgrounds. If a cutout retains a flat rectangle, rerun
-with `--remove-flat-backdrop "#RRGGBB"`. Lecture-note coverage is reviewed claim by
-claim; word counts are diagnostic only. Finish by stripping source-slide markers;
-the finalizer refuses a still slide-by-slide draft:
+native transparent PNG representation. A single object that does not advertise
+PNG on the clipboard is captured with PowerPoint's own Save as Picture command.
+Preserve the source object's relative slide width with a responsive raw HTML
+`<img>` tag when plain Markdown would enlarge it. Inspect each asset at that
+delivered width on light, dark, and checkerboard backgrounds. If a cutout retains
+a flat rectangle, rerun with `--remove-flat-backdrop "#RRGGBB"`. Lecture-note
+coverage is reviewed claim by claim; word counts are diagnostic only. Finish by
+stripping source-slide markers; the finalizer refuses a still slide-by-slide draft:
 
 ```bash
 uv run python scripts/finalize_lecture_notes.py \

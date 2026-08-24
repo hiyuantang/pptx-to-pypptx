@@ -131,6 +131,8 @@ save, or create a modified PPTX copy.
 
 Native-shape diagrams must have a transparent exterior. Preserve meaningful internal fills, including a white-filled object such as a clock face when its boundary and teaching details remain visible on the white page. `prepare_lecture_asset.py` automatically adds tightly localized contrast backing only where otherwise-unbacked source-white details would disappear on the white notes page. If a PowerPoint group arrives as flattened opaque pixels, the same supported path adds a compact halo around the residual foreground while restoring every original source-light pixel exactly; do not write a one-off Pillow repair. A faint antialiased or one-pixel outline is not sufficient backing: inspect equations, labels, and thin rules at native size on white. A photograph, screenshot, or intrinsic panel may remain opaque. Never add a rectangular image or CSS background to hide a bad extraction.
 
+If a single selected PowerPoint object does not expose PNG bytes on the clipboard, the helper automatically retries with PowerPoint's native Save as Picture command and normalizes that exact raster to the required PNG container. This remains the supported native-object path. Do not substitute PDF, LibreOffice, a full-slide export, or a custom conversion script.
+
 Keep the source-relative display size. `prepare_lecture_asset.py` prints the selected objects' recommended percentage width. Use raw HTML with an explicit percentage width for every lecture visual; plain Markdown image syntax discards this sizing information:
 
 ```html

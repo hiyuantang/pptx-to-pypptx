@@ -52,7 +52,7 @@ def load_source_image(
     with tempfile.TemporaryDirectory() as tmpdir:
         rendered = Path(tmpdir) / "lecture-selection.png"
         selection_info = resolve_slide_shape_selection(target, slide, shape_ids)
-        export_powerpoint_selection(
+        capture_method = export_powerpoint_selection(
             target,
             slide=selection_info["slide"],
             shape_indices=selection_info["selected_shape_indices"],
@@ -60,7 +60,11 @@ def load_source_image(
         )
         with Image.open(rendered) as image:
             result = image.convert("RGBA")
-        selection_info["renderer"] = "Microsoft PowerPoint native PNG export"
+        selection_info["renderer"] = (
+            "Microsoft PowerPoint native clipboard PNG"
+            if capture_method == "clipboard-png"
+            else "Microsoft PowerPoint native Save as Picture"
+        )
     return result, selection_info
 
 
@@ -205,7 +209,13 @@ def main() -> None:
             )
         )
         print(f"Selected slide {selection_info['slide']} shape(s): {selected}")
-        print("Captured PowerPoint's native transparent PNG for the exact selection.")
+        if selection_info["renderer"].endswith("clipboard PNG"):
+            print("Captured PowerPoint's native transparent PNG for the exact selection.")
+        else:
+            print(
+                "Captured the exact selected object with PowerPoint's native "
+                "Save as Picture path."
+            )
         if "recommended_width_percent" in selection_info:
             width = selection_info["recommended_width_percent"]
             print(

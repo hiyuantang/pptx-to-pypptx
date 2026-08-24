@@ -10,6 +10,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from PIL import Image, UnidentifiedImageError
+
 
 class PowerPointRenderError(RuntimeError):
     """Raised when PowerPoint cannot provide a faithful selection render."""
@@ -104,6 +106,31 @@ on run argv
 end run
 '''
 
+_SAVE_SINGLE_SHAPE_AS_IMAGE_SCRIPT = r'''
+on run argv
+  set targetName to item 1 of argv
+  set targetSlideNumber to (item 2 of argv) as integer
+  set targetShapeIndex to (item 3 of argv) as integer
+  set outputPath to item 4 of argv
+  set outputFile to outputPath
+  tell application "Microsoft PowerPoint"
+    set openNames to name of every presentation
+    if openNames does not contain targetName then error "Target presentation is not open"
+    set targetPresentation to missing value
+    repeat with presentationIndex from 1 to count of openNames
+      if item presentationIndex of openNames is targetName then
+        set targetPresentation to presentation presentationIndex
+        exit repeat
+      end if
+    end repeat
+    if targetPresentation is missing value then error "Target presentation was not resolved"
+    set targetShape to shape targetShapeIndex of slide targetSlideNumber of targetPresentation
+    save as picture targetShape picture type save as PNG file file name outputFile
+  end tell
+  return "saved"
+end run
+'''
+
 _CLOSE_SCRIPT = r'''
 on run argv
   set targetName to item 1 of argv
@@ -168,6 +195,21 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _normalize_powerpoint_image(source: Path, output_png: Path) -> None:
+    """Store PowerPoint's exact native raster pixels in the required PNG container."""
+    try:
+        with Image.open(source) as image:
+            image.load()
+            if image.format == "PNG":
+                shutil.copyfile(source, output_png)
+            else:
+                image.convert("RGBA").save(output_png, format="PNG")
+    except UnidentifiedImageError as exc:
+        raise PowerPointRenderError(
+            "PowerPoint native Save as Picture returned an unsupported image"
+        ) from exc
+
+
 def _require_powerpoint_toolchain() -> None:
     if platform.system() != "Darwin":
         raise PowerPointRenderError("PowerPoint-native lecture-asset export requires macOS")
@@ -184,8 +226,8 @@ def export_powerpoint_selection(
     slide: int,
     shape_indices: list[int],
     output_png: Path,
-) -> None:
-    """Copy requested PowerPoint objects and store its native transparent PNG bytes."""
+) -> str:
+    """Copy requested PowerPoint objects and store their exact appearance as PNG."""
     _require_powerpoint_toolchain()
     pptx_path = Path(pptx_path).resolve()
     output_png = Path(output_png).resolve()
@@ -207,6 +249,7 @@ def export_powerpoint_selection(
         module_cache = scratch / "swift-module-cache"
         module_cache.mkdir()
         _run_clipboard_helper(helper, module_cache, "snapshot", snapshot)
+        capture_method = "clipboard-png"
 
         launched = False
         opened = False
@@ -271,13 +314,53 @@ def export_powerpoint_selection(
                 except PowerPointRenderError as exc:
                     last_png_error = exc
                     time.sleep(0.2)
-            if not native_png.exists():
-                raise last_png_error or PowerPointRenderError(
-                    "PowerPoint clipboard did not provide a native PNG representation"
+            if not native_png.exists() and len(shape_indices) == 1:
+                capture_method = "save-as-picture"
+                office_sandbox = (
+                    Path.home()
+                    / "Library"
+                    / "Containers"
+                    / "com.microsoft.Powerpoint"
+                    / "Data"
                 )
+                if not office_sandbox.is_dir():
+                    raise PowerPointRenderError(
+                        "Microsoft PowerPoint sandbox folder is unavailable for native "
+                        "single-shape image export"
+                    )
+                with tempfile.TemporaryDirectory(
+                    prefix="pptx-to-pypptx-", dir=office_sandbox
+                ) as office_tmpdir:
+                    powerpoint_image = Path(office_tmpdir) / "selection.png"
+                    saved = _run_applescript(
+                        _SAVE_SINGLE_SHAPE_AS_IMAGE_SCRIPT,
+                        pptx_path.name,
+                        str(slide),
+                        str(shape_indices[0]),
+                        str(powerpoint_image),
+                        timeout=30,
+                    )
+                    if saved != "saved":
+                        raise PowerPointRenderError(
+                            "PowerPoint did not save the selected shape as a native image"
+                        )
+                    if not powerpoint_image.exists():
+                        raise PowerPointRenderError(
+                            "PowerPoint native Save as Picture produced no image"
+                        )
+                    _normalize_powerpoint_image(powerpoint_image, native_png)
+            if not native_png.exists():
+                detail = (
+                    "PowerPoint clipboard did not provide a native PNG representation; "
+                    "the native save-as-picture recovery applies only to a single "
+                    "selected shape"
+                )
+                if last_png_error is not None:
+                    raise PowerPointRenderError(detail) from last_png_error
+                raise PowerPointRenderError(detail)
             if native_png.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
                 raise PowerPointRenderError(
-                    "PowerPoint clipboard PNG representation has an invalid signature"
+                    "PowerPoint native image has an invalid PNG signature"
                 )
         except BaseException as exc:
             primary_error = exc
@@ -302,3 +385,4 @@ def export_powerpoint_selection(
         shutil.copyfile(native_png, output_png)
         if not output_png.exists():
             raise PowerPointRenderError("PowerPoint native PNG capture produced no file")
+    return capture_method
