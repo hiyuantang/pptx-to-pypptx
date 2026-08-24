@@ -872,6 +872,37 @@ Concept prose.
             validation["errors"],
         )
 
+    def test_alt_text_with_angle_bracket_survives_validation_and_html_build(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            assets = root / "lecture-notes-assets"
+            assets.mkdir()
+            Image.new("RGBA", (8, 6), (20, 40, 60, 0)).save(
+                assets / "concept.png"
+            )
+            markdown = root / "lecture-notes.md"
+            markdown.write_text(
+                _lecture_markdown(
+                    _sized_image(
+                        "concept.png",
+                        alt="Accuracy climbs once the learning rate > 0.01",
+                        description=(
+                            "A curve rises after the learning-rate marker at 0.01 and "
+                            "continues toward the upper-right corner."
+                        ),
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            validation = validate_lecture_notes(markdown, assets)
+            document, asset_count = build_lecture_html(markdown, assets)
+
+        self.assertEqual(validation["errors"], [])
+        self.assertEqual(asset_count, 1)
+        self.assertIn("Accuracy climbs once the learning rate > 0.01", document)
+        self.assertIn('data-asset="concept.png"', document)
+
     def test_validator_rejects_unsized_markdown_image(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

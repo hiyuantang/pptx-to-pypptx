@@ -15,12 +15,14 @@ from pathlib import Path
 
 
 HEADING = re.compile(r"(?m)^#[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
-IMAGE_SRC = re.compile(
-    r'(?P<prefix><img\b[^>]*?\bsrc=)(?P<quote>["\'])'
-    r'(?P<src>[^"\']+)(?P=quote)(?P<suffix>[^>]*>)',
-    re.IGNORECASE,
+HTML_IMAGE_TAG = re.compile(
+    r"""<img\b(?:[^>"']|"[^"]*"|'[^']*')*>""",
+    re.IGNORECASE | re.DOTALL,
 )
-HTML_IMAGE_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
+IMAGE_SRC_ATTRIBUTE = re.compile(
+    r"""(?P<prefix>\bsrc\s*=\s*)(?P<quote>["'])(?P<src>[^"']+)(?P=quote)""",
+    re.IGNORECASE | re.DOTALL,
+)
 IMAGE_DESCRIPTION = re.compile(
     r"<details\b(?=[^>]*\bclass=[\"'][^\"']*\bimage-description\b[^\"']*[\"'])"
     r"[^>]*>.*?<summary\b[^>]*>\s*Image description\s*</summary>.*?</details\s*>",
@@ -161,8 +163,17 @@ def _embed_assets(source: str, *, markdown: Path, assets_dir: Path) -> tuple[str
     assets_root = assets_dir.resolve()
     embedded: dict[str, bytes] = {}
 
-    def replace(match: re.Match[str]) -> str:
-        raw_source = html.unescape(match.group("src"))
+    def replace(tag_match: re.Match[str]) -> str:
+        tag = re.sub(
+            r"\sdata-asset=(?:\"[^\"]*\"|'[^']*')",
+            "",
+            tag_match.group(0),
+            flags=re.IGNORECASE,
+        )
+        source_match = IMAGE_SRC_ATTRIBUTE.search(tag)
+        if source_match is None:
+            raise ValueError("Input HTML image is missing a quoted src attribute")
+        raw_source = html.unescape(source_match.group("src"))
         if raw_source.startswith("data:"):
             raise ValueError("Input HTML unexpectedly contains an embedded image")
         candidate = (markdown_root / raw_source).resolve()
@@ -177,17 +188,16 @@ def _embed_assets(source: str, *, markdown: Path, assets_dir: Path) -> tuple[str
         mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
         encoded = base64.b64encode(payload).decode("ascii")
         embedded[name] = payload
-        suffix = re.sub(r"\sdata-asset=(?:\"[^\"]*\"|'[^']*')", "", match.group("suffix"))
-        return (
-            match.group("prefix")
-            + match.group("quote")
+        replacement = (
+            source_match.group("prefix")
+            + source_match.group("quote")
             + f"data:{mime};base64,{encoded}"
-            + match.group("quote")
+            + source_match.group("quote")
             + f' data-asset="{html.escape(name, quote=True)}"'
-            + suffix
         )
+        return tag[:source_match.start()] + replacement + tag[source_match.end():]
 
-    return IMAGE_SRC.sub(replace, source), embedded
+    return HTML_IMAGE_TAG.sub(replace, source), embedded
 
 
 def _validate_expandable_image_descriptions(source: str) -> int:

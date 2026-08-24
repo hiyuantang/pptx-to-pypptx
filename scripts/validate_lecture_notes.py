@@ -18,7 +18,10 @@ from helpers.pptx_utils import count_slides, parse_slide_range
 
 
 MARKDOWN_IMAGE_LINK = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
-HTML_IMAGE_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE | re.DOTALL)
+HTML_IMAGE_TAG = re.compile(
+    r"""<img\b(?:[^>"']|"[^"]*"|'[^']*')*>""",
+    re.IGNORECASE | re.DOTALL,
+)
 HTML_DETAILS_BLOCK = re.compile(
     r"(?P<open><details\b[^>]*>)(?P<body>.*?)</details\s*>",
     re.IGNORECASE | re.DOTALL,
